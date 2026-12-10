@@ -1,257 +1,61 @@
-const express = require("express");
+const express = require('express');
 const router = express.Router();
-const { createModels } = require("../models/material");
-const createInputModel = require("../models/InputModel");
-const sequelize = require("../db/sequelize");
-const authMiddleware = require("../middleware/authMiddleware");
+const { createModels } = require('../models/material');
+const sequelize = require('../db/sequelize');
+const authMiddleware = require('../middleware/authMiddleware');
 const { v4: uuidv4 } = require('uuid');
-const { assertPeriodUnlocked } = require("../services/statementApprovalService");
+const { assertPeriodUnlocked } = require('../services/statementApprovalService');
+const { quantity, dateValue, withInventoryTransaction, assertOutputDate } = require('../services/inventoryTransactions');
+const { error } = require('../services/businessLocation');
+const period = (site, department, date, actionLabel) => assertPeriodUnlocked({ businessLocation: site, department, date, actionLabel });
+const respondError = (res, err) => res.status(err.status || 400).json({ message: err.status ? err.message : '입고 처리에 실패했습니다. 자료를 새로고침해 주세요.' });
 
-// 입고 저장 API
-router.post("/", async (req, res) => {
-    const { materials, comment, date, department, business_location, user_id } = req.body;
-    if (!Array.isArray(materials) || materials.length === 0) {
-        return res.status(400).json({ message: "입고 자재 목록이 비어있습니다." });
-    }
-    if (!comment || !date || !department || !business_location || !user_id) {
-        return res.status(400).json({ message: "필수 정보가 누락되었습니다." });
-    }
-
-    let transaction;
-    try {
-        await assertPeriodUnlocked({
-            businessLocation: business_location,
-            department,
-            date,
-            actionLabel: "등록",
-        });
-
-        const { Product, Input, Output } = createModels(business_location, department);
-        transaction = await Input.sequelize.transaction();
-
-        for (const mat of materials) {
-            const { material_id, inputQty } = mat;
-
-            // 입고 등록
-            await Input.create(
-                {
-                    material_id,
-                    quantity: inputQty,
-                    comment,
-                    date: date,
-                    department,
-                    business_location,
-                    user_id,
-                },
-                { transaction }
-            );
-        }
-
-        await transaction.commit();
-        return res.status(200).json({ message: "입고가 성공적으로 저장되었습니다." });
-    } catch (error) {
-        console.error("입고 저장 실패:", error);
-        if (transaction) {
-            await transaction.rollback();
-        }
-        return res.status(500).json({ message: "입고 저장 중 오류가 발생했습니다.", error: error.message });
-    }
+router.post('/', async (req, res) => {
+  try {
+    const { materials, comment, department, business_location, user_id } = req.body;
+    const date = dateValue(req.body.date);
+    if (!Array.isArray(materials) || !materials.length || materials.length > 1000 || !comment) throw error('입고 자재와 내용을 확인해 주세요.');
+    await withInventoryTransaction(business_location, department, materials.map(row => row.material_id), async context => {
+      await period(business_location, department, date, '등록');
+      for (const row of materials) await context.Input.create({ material_id: row.material_id, quantity: quantity(row.inputQty), date, comment, department, business_location, user_id }, { transaction: context.transaction });
+    });
+    res.json({ message: '입고가 성공적으로 저장되었습니다.' });
+  } catch (err) { respondError(res, err); }
 });
 
-// 입고 수정 API
-router.put("/:material_id/:id", async (req, res) => {
-    const { material_id, id } = req.params;
-    const {
-        input_date,
-        user_id,
-        comment,
-        input_quantity,
-        business_location,
-        department
-    } = req.body;
-
-    // console.log('Received update request for id:', id);
-    // console.log('Update data:', req.body);
-
-    if (!input_date || !user_id) {
-        return res.status(400).json({ message: "필수 정보가 누락되었습니다." });
+async function changeInput(req, remove) {
+  const { material_id, id } = req.params;
+  const { business_location, department, user_id, comment } = req.body;
+  const date = remove ? null : dateValue(req.body.input_date);
+  const amount = remove ? null : quantity(req.body.input_quantity, true);
+  await withInventoryTransaction(business_location, department, [material_id], async context => {
+    const groupware = id.startsWith('gw_');
+    const Model = groupware ? context.ApiMainProduct : context.Input;
+    const where = groupware ? { id: id.slice(3), ...context.gwWhere(material_id) } : { id, material_id };
+    const existing = await Model.findOne({ where, transaction: context.transaction });
+    if (!existing) throw error('해당 사업소·부서의 입고 내역을 찾을 수 없습니다.', 404);
+    await period(business_location, department, existing.date, remove ? '삭제' : '수정');
+    if (remove) await Model.destroy({ where, transaction: context.transaction });
+    else {
+      await period(business_location, department, date, '수정');
+      await Model.update({ date, quantity: amount, user_id, comment: comment || null }, { where, transaction: context.transaction });
     }
-
-    // 사업소명 매핑 (코드 -> 전체 이름)
-    const businessLocationMap = {
-        'GK': 'GK사업소'
-    };
-    const businessLocationName = businessLocationMap[business_location] || business_location;
-
-    const { ApiMainProduct } = require("../models/material");
-
-    let transaction;
-    try {
-        // 1. Groupware ID (gw_*) 처리
-        if (id.startsWith('gw_')) {
-            const gwId = id.replace('gw_', '');
-            const existingApiItem = await ApiMainProduct.findByPk(gwId);
-
-            if (!existingApiItem) {
-                return res.status(404).json({ message: "?대떦 ?낃퀬 湲곕줉??李얠쓣 ???놁뒿?덈떎." });
-            }
-
-            await assertPeriodUnlocked({
-                businessLocation: business_location,
-                department,
-                date: existingApiItem.date,
-                actionLabel: "수정",
-            });
-            await assertPeriodUnlocked({
-                businessLocation: business_location,
-                department,
-                date: input_date,
-                actionLabel: "수정",
-            });
-
-            // ApiMainProduct 업데이트
-            await ApiMainProduct.update({
-                date: input_date,
-                user_id: user_id,
-                comment: comment || null,
-                quantity: input_quantity // 초기 재고 수정
-            }, {
-                where: {
-                    id: gwId,
-                    material_id: material_id,
-                    department: department
-                    // business_location은 체크하지 않거나, 필요 시 추가
-                }
-            });
-            return res.json({ message: "Groupware 입고 정보가 성공적으로 수정되었습니다." });
-        }
-
-        // 2. Local ID 처리
-        const Input = createInputModel(business_location, department);
-        transaction = await sequelize.transaction();
-
-        const input = await Input.findOne({
-            where: { id },
-            transaction
-        });
-
-        // Local Input이 없으면 ApiMainProduct에서 fallback 시도
-        if (!input) {
-            // 트랜잭션 롤백 (Local 조회용)
-            await transaction.rollback();
-            transaction = null;
-
-            // ApiMainProduct 업데이트 시도 (id가 gw_가 아니더라도 혹시나 매핑될 수 있으므로, 
-            // 다만 보통 id 체계가 다르므로 rowCount로 확인)
-            // 만약 id가 integer라면 ApiMainProduct의 PK일 수도 있음.
-            // 하지만 여기선 'fallback' 의미로, 만약 Local에 없으면 ApiMainProduct를 수정하라는 요구사항을 
-            // "기존꺼는 기존대로 놔두고 만약 기존께 없으면 api로"라고 해석함.
-
-            // ApiMainProduct는 id가 PK (integer) 인 경우가 많음. 
-            // req.params.id 가 integer로 변환 가능하다면 시도.
-            if (!isNaN(id)) {
-                const [updatedCount] = await ApiMainProduct.update({
-                    date: input_date,
-                    user_id: user_id,
-                    comment: comment || null,
-                    quantity: input_quantity
-                }, {
-                    where: { id: id }
-                });
-
-                if (updatedCount > 0) {
-                    return res.json({ message: "API 자재 정보가 성공적으로 수정되었습니다." });
-                }
-            }
-
-            return res.status(404).json({ message: "해당 입고 기록을 찾을 수 없습니다." });
-        }
-
-        // Local Input 업데이트
-        await assertPeriodUnlocked({
-            businessLocation: business_location,
-            department,
-            date: input.date,
-            actionLabel: "수정",
-        });
-        await assertPeriodUnlocked({
-            businessLocation: business_location,
-            department,
-            date: input_date,
-            actionLabel: "수정",
-        });
-
-        const InputModel = createInputModel(business_location, department);
-
-        const [inputUpdateCount] = await InputModel.update(
-            {
-                date: input_date,
-                user_id,
-                comment: comment || null,
-                quantity: input_quantity || input.quantity
-            },
-            {
-                where: { id },
-                transaction
-            }
-        );
-
-        if (inputUpdateCount === 0) {
-            throw new Error('입고 정보 업데이트 실패');
-        }
-
-        await transaction.commit();
-        res.json({ message: "입고 정보가 성공적으로 수정되었습니다." });
-    } catch (error) {
-        if (transaction) await transaction.rollback();
-        console.error("입고 수정 실패:", error);
-        res.status(500).json({ message: error.message || "입고 수정 중 오류가 발생했습니다." });
+    const firstOutput = await context.Output.min('date', { where: { material_id }, transaction: context.transaction });
+    if (firstOutput) {
+      const d = new Date(firstOutput);
+      const dateString = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+      await assertOutputDate(context, material_id, dateString);
     }
+  });
+}
+router.put('/:material_id/:id', async (req, res) => {
+  try { await changeInput(req, false); res.json({ message: '입고 정보가 수정되었습니다.' }); }
+  catch (err) { respondError(res, err); }
 });
-
-// 입고 삭제 API
-router.delete("/:material_id/:id", async (req, res) => {
-    const { material_id, id } = req.params;
-    const { department, business_location } = req.body;
-
-    let transaction;
-    try {
-        const Input = createInputModel(business_location, department);
-        transaction = await sequelize.transaction();
-
-        const input = await Input.findOne({
-            where: { material_id, id },
-            transaction
-        });
-
-        if (!input) {
-            await transaction.rollback();
-            return res.status(404).json({ message: "해당 입고 기록을 찾을 수 없습니다." });
-        }
-
-        await assertPeriodUnlocked({
-            businessLocation: business_location,
-            department,
-            date: input.date,
-            actionLabel: "삭제",
-        });
-
-        await Input.destroy({
-            where: { material_id, id },
-            transaction
-        });
-
-        await transaction.commit();
-
-        return res.status(200).json({ message: "입고 기록이 성공적으로 삭제되었습니다." });
-    } catch (error) {
-        if (transaction) await transaction.rollback();
-        console.error("입고 삭제 실패:", error);
-        return res.status(500).json({ message: "입고 삭제 중 오류가 발생했습니다.", error: error.message });
-    }
+router.delete('/:material_id/:id', async (req, res) => {
+  try { await changeInput(req, true); res.json({ message: '입고 기록이 삭제되었습니다.' }); }
+  catch (err) { respondError(res, err); }
 });
-
-// 수동 입고 저장 API (테스트용 GET 라우트 추가)
 router.get("/manual", (req, res) => {
     res.json({ message: "수동 입고 API 엔드포인트가 정상적으로 등록되었습니다." });
 });
@@ -306,7 +110,7 @@ router.post("/manual", authMiddleware, async (req, res) => {
         date: date || new Date().toISOString().split('T')[0], // 요청에서 받은 날짜 사용, 없으면 오늘 날짜
         department: department,
         business_location: business_location_code,
-        user_id: user.id
+        user_id: user.full_name
     };
 
     let transaction;
@@ -507,9 +311,7 @@ router.post("/manual/api-main", authMiddleware, async (req, res) => {
     const { department = "ITS", business_location, date } = req.body;
 
     // 사업소 코드를 이름으로 매핑
-    const businessLocationMap = {
-        'GK': 'GK사업소'
-    };
+    const businessLocationMap = require('../services/businessLocation').names;
 
     // 요청받은 business_location이 코드라면 이름으로 변환 (없으면 그대로 사용)
     const businessLocationName = businessLocationMap[business_location] || business_location ||

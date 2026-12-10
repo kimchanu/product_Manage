@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/apiFetch';
 import { normalizeLocation, reportLocation } from '../utils/businessLocation';
 import React, { useState, useEffect } from 'react';
 
@@ -21,7 +22,7 @@ const Budget_Status_Bar = ({ businessLocation, department, requestLocation }) =>
                 const siteName = normalizeLocation(businessLocation);
 
                 // 2. 예산 조회
-                const budgetRes = await fetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${currentYear}`);
+                const budgetRes = await apiFetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${currentYear}`);
                 const budgetData = await budgetRes.json();
 
                 // 해당 사업소(siteName) + 부서(department)의 예산 찾기
@@ -36,7 +37,7 @@ const Budget_Status_Bar = ({ businessLocation, department, requestLocation }) =>
                     department === "기전" ? ["전기", "기계", "소방", "기타", "합 계"] :
                         ["안전", "장비", "시설보수", "조경", "기타", "합 계"]; // 시설
 
-                const statementRes = await fetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
+                const statementRes = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',

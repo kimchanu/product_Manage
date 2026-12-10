@@ -19,6 +19,7 @@ import Input_manual_page from "./page/Input_manual_page";
 import Main_page from "./page/Main_page";
 import Admin_page from "./page/Admin_page";
 import Statement_Approval_page from "./page/Statement_Approval_page";
+import Funding from './page/Funding';
 
 const Router = () => {
   return (
@@ -27,6 +28,7 @@ const Router = () => {
         <Route path="/Login_page" element={<Login_page />} />
 
         <Route element={<PrivateRoute />}>
+          <Route path="/funding" element={<Funding />} />
           <Route path="/Mat_list_page" element={<Mat_list_page />} />
           <Route path="/mypage" element={<Mypage_page />} />
           <Route path="/upload" element={<Csv_Upload />} />

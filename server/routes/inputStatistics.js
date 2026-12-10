@@ -101,16 +101,13 @@ router.post("/", async (req, res) => {
 
         // 🔹 ApiMainProduct 데이터 조회 (정적 테이블 - 항상 존재한다고 가정)
         // 사업소 이름 매핑 (Code -> Name)
-        const locationMap = {
-            'GK': 'GK사업소',
-
-        };
+        const locationMap = require('../services/businessLocation').names;
         const locationName = locationMap[businessLocation] || businessLocation;
 
         const apiMainProducts = await ApiMainProduct.findAll({
             where: {
                 business_location: {
-                    [Op.or]: [businessLocation, locationName]
+                    [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                 },
                 department: department
             },

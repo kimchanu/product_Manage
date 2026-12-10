@@ -1,8 +1,12 @@
 const { DataTypes } = require("sequelize");
 const sequelize = require("../db2");
+const { tableName } = require('../services/materialTables');
 
 function createModels(businessLocation, department) {
-  const prefix = `${businessLocation}_${department}`;
+  const productTable = tableName(businessLocation, department, 'product');
+  const inputTable = tableName(businessLocation, department, 'input');
+  const outputTable = tableName(businessLocation, department, 'output');
+  const prefix = productTable.slice(0, -8);
 
   // 이미 모델이 존재하면 재사용
   if (
@@ -34,7 +38,7 @@ function createModels(businessLocation, department) {
       big_category: { type: DataTypes.INTEGER },
       appropriate: { type: DataTypes.INTEGER },
     },
-    { timestamps: false, freezeTableName: true }
+    { timestamps: false, freezeTableName: true, tableName: productTable }
   );
 
   // Input 모델
@@ -49,7 +53,7 @@ function createModels(businessLocation, department) {
       business_location: { type: DataTypes.STRING },
       user_id: { type: DataTypes.STRING },
     },
-    { timestamps: false, freezeTableName: true }
+    { timestamps: false, freezeTableName: true, tableName: inputTable }
   );
 
   // Output 모델
@@ -64,7 +68,7 @@ function createModels(businessLocation, department) {
       business_location: { type: DataTypes.STRING },
       user_id: { type: DataTypes.STRING },
     },
-    { timestamps: false, freezeTableName: true }
+    { timestamps: false, freezeTableName: true, tableName: outputTable }
   );
 
   // 관계 설정

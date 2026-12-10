@@ -51,10 +51,10 @@ test('partial missing budgets never turn into a fabricated complete budget', asy
   expect(site().querySelector('.stats-site-title strong').textContent).toBe('미등록');
   expect(container.querySelector('[aria-label="시설 예산 현황"] [role="img"]').getAttribute('aria-label')).toContain('사용 60.0%');
 });
-test('overspending is a full ring with actual use percentage and explicit excess amount', async () => {
+test('overspending is a full ring with actual use percentage and negative remaining balance', async () => {
   stats.budget = departments.map(department => ({ department, amount: 20 })); await render();
-  expect(site().querySelector('[role="img"]').getAttribute('aria-label')).toBe('ITS 예산 사용 200.0%, 잔여 0.0%, 초과 100.0%');
-  expect(site().querySelector('.stats-site-budget-values .is-over-budget').textContent).toContain('예산 초과100.0%20원');
+  expect(site().querySelector('[role="img"]').getAttribute('aria-label')).toBe('ITS 예산 사용 200.0%, 잔여 -100.0%, 초과 100.0%');
+  expect(site().querySelector('.stats-site-budget-values .is-over-budget').textContent).toContain('잔여 예산-100.0%-20원');
 });
 test('registered zero budget is not shown as missing or divided by zero', async () => {
   stats.budget = departments.map(department => ({ department, amount: 0 })); await render();

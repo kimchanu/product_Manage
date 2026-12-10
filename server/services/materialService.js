@@ -34,16 +34,9 @@ const getAllMaterials = async (businessLocation, department) => {
 
     // 2. Groupware DB Products 조회 (ApiMainProduct)
     // 매핑 로직 추가
-    const locationMapping = {
-      "GK": "GK사업소",
-
-    };
-
-    const gwBusinessLocation = locationMapping[businessLocation] || businessLocation;
-
     const gwProductsPromise = ApiMainProduct.findAll({
       where: {
-        business_location: gwBusinessLocation,
+        business_location: require('./businessLocation').locationVariants(businessLocation),
         department: department,
       },
       raw: true, // Groupware 데이터는 단순 조회
@@ -191,18 +184,12 @@ const updateMaterialField = async (material_id, field, value, businessLocation, 
     );
 
     // 2. Groupware DB (ApiMainProduct) 업데이트
-    const locationMapping = {
-      "GK": "GK사업소",
-
-    };
-    const gwBusinessLocation = locationMapping[businessLocation] || businessLocation;
-
     await ApiMainProduct.update(
       { [field]: value },
       {
         where: {
           material_id,
-          business_location: gwBusinessLocation,
+          business_location: require('./businessLocation').locationVariants(businessLocation),
           department
         }
       }

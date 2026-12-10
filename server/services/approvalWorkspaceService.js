@@ -1,5 +1,6 @@
 const db = require('../db');
 const { normalizeBusinessLocation, getBusinessLocationVariants } = require('./statementApprovalService');
+const { isGlobalAdmin } = require('./businessLocation');
 
 let tablesReady;
 const ensureWorkspaceTables = () => {
@@ -26,7 +27,7 @@ const ensureWorkspaceTables = () => {
 const fail = (status, message) => { const error = new Error(message); error.status = status; throw error; };
 const allowedLocation = (user, value) => {
   const location = normalizeBusinessLocation(value || user.business_location);
-  if (!location || (Number(user.admin || 0) < 1 && location !== normalizeBusinessLocation(user.business_location))) {
+  if (!location || (!isGlobalAdmin(user) && location !== normalizeBusinessLocation(user.business_location))) {
     fail(403, '해당 사업소에 접근할 권한이 없습니다.');
   }
   return location;

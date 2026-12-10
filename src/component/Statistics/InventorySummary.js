@@ -31,7 +31,7 @@ function DepartmentBudget({ name, stats, budgetError, month }) {
   const valid = !stats?.error && used !== null && budget !== null;
   const over = valid && remaining < 0;
   const chartReady = valid && rate !== null;
-  const remainingRate = chartReady ? Math.max(0, 100 - rate) : null;
+  const remainingRate = chartReady ? 100 - rate : null;
   const label = chartReady ? `${name} 예산 사용 ${rate.toFixed(1)}%, 잔여 ${remainingRate.toFixed(1)}%${over ? `, 초과 ${(rate - 100).toFixed(1)}%` : ''}` : `${name} 예산 비율 산정 불가`;
   const pieces = chartReady ? [
     { value: Math.max(0, Math.min(budget, used)), color: over ? '#b55c50' : '#497caa' },
@@ -45,7 +45,7 @@ function DepartmentBudget({ name, stats, budgetError, month }) {
         <PieChart width={112} height={112}><Pie data={pieces} dataKey="value" cx="50%" cy="50%" innerRadius={38} outerRadius={53} startAngle={90} endAngle={-270} stroke="none" isAnimationActive={false}>{pieces.map((piece, index) => <Cell key={index} fill={piece.color} />)}</Pie></PieChart>
         <div className="stats-donut-center" aria-hidden="true"><strong>{chartReady ? `${rate.toFixed(1)}%` : '-'}</strong><span>사용률</span></div>
       </div>
-      <dl className="stats-site-budget-values"><div><dt><i />입고(구매)<small>{chartReady ? `${rate.toFixed(1)}%` : '-'}</small></dt><dd>{used === null || stats?.error ? '조회 실패' : won(used)}</dd></div><div className={over ? 'is-over-budget' : 'stats-site-remaining'}><dt><i />{over ? '예산 초과' : '잔여 예산'}<small>{chartReady ? `${(over ? rate - 100 : remainingRate).toFixed(1)}%` : '-'}</small></dt><dd>{!valid ? '-' : won(over ? -remaining : remaining)}</dd></div></dl>
+      <dl className="stats-site-budget-values"><div><dt><i />입고(구매)<small>{chartReady ? `${rate.toFixed(1)}%` : '-'}</small></dt><dd>{used === null || stats?.error ? '조회 실패' : won(used)}</dd></div><div className={over ? 'is-over-budget' : 'stats-site-remaining'}><dt><i />잔여 예산<small>{chartReady ? `${remainingRate.toFixed(1)}%` : '-'}</small></dt><dd>{!valid ? '-' : won(remaining)}</dd></div></dl>
     </div>
     {unavailable && <p className="stats-budget-unavailable" role={stats?.error ? 'alert' : 'status'}>{unavailable}</p>}
   </section>;

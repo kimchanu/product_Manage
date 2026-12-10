@@ -4,7 +4,7 @@ const createInputModel = require('./InputModel');
 const createOutputModel = require('./OutputModel');
 
 function createStatementModels(businessLocation, department) {
-    const modelName = `${businessLocation.toLowerCase()}_${department.toLowerCase()}_product`;
+    const modelName = require('../services/materialTables').tableName(businessLocation, department, 'product');
 
     // 이미 존재하는 모델이면 재사용
     if (sequelize.models[modelName]) {

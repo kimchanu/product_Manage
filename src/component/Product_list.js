@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/apiFetch';
 import { normalizeLocation, legacyUserLocation, importLocation } from '../utils/businessLocation';
 import { useState, useEffect, useRef, useCallback } from "react";
 import { jwtDecode } from "jwt-decode";
@@ -101,7 +102,7 @@ function Product_list() {
     ) {
       const fetchData = async () => {
         try {
-          const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials`, {
+          const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials`, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -319,7 +320,7 @@ function Product_list() {
     setSaveSuccess("");
     try {
       // 서버에 일괄 PATCH/PUT 요청 (엔드포인트에 맞게 수정)
-      const res = await fetch(`${process.env.REACT_APP_API_URL}/api/materials/bulk-update`, {
+      const res = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/bulk-update`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ field, value, selectedRows, businessLocation: requestLocation.current, department })
@@ -329,7 +330,7 @@ function Product_list() {
       setModalOpen(false);
       setSelectedRows([]);
       // 저장 후 데이터 새로고침
-      const refreshed = await fetch(`${process.env.REACT_APP_API_URL}/api/materials`, {
+      const refreshed = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ businessLocation: requestLocation.current, department })

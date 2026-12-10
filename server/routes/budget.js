@@ -4,6 +4,7 @@ const { Sequelize } = require("sequelize");
 const sequelize = require("../db/sequelize");
 const authMiddleware = require('../middleware/authMiddleware');
 const { normalizeBudgetSite, budgetYear, validateBudget, fail } = require('../services/budgetValidation');
+const { assertWriteScope, isGlobalAdmin, isAdmin, names, locationName } = require('../services/businessLocation');
 
 // 예산 모델 정의
 const Budget = sequelize.define(
@@ -61,6 +62,7 @@ router.post("/", authMiddleware, async (req, res) => {
     if (!(Number(req.user.admin || 0) >= 1)) return res.status(403).json({ message: '예산 저장은 관리자만 가능합니다.' });
     try {
         const { year, budget } = validateBudget(req.body);
+        for (const item of budget) assertWriteScope(req.user, item.site, item.department, true);
         await sequelize.transaction(async (t) => {
             const current = await Budget.findAll({ where: { year }, transaction: t, lock: t.LOCK.UPDATE });
             for (const item of budget) {
@@ -107,7 +109,7 @@ router.get("/", async (req, res) => {
             year: yearNum,
         }));
 
-        res.json({ year: yearNum, budget: result });
+        res.json({ year: yearNum, budget: result, editableSites: isGlobalAdmin(req.user) ? Object.values(names) : isAdmin(req.user) ? [locationName(req.user.business_location)].filter(Boolean) : [] });
     } catch (err) {
         console.error("예산 조회 오류:", err);
         res.status(err.status || 500).json({ message: err.status ? err.message : '예산을 불러오지 못했습니다.' });

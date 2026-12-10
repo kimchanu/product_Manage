@@ -14,17 +14,13 @@ router.post("/", async (req, res) => {
         const { Product, Input, Output } = createModels(businessLocation, department);
 
         // 🔹 ApiMainProduct 데이터 조회 (정적 테이블)
-        const locationMap = {
-            'GK': 'GK사업소',
-            'CM': '천마사업소',
-            'ES': '을숙도사업소'
-        };
+        const locationMap = require('../services/businessLocation').names;
         const locationName = locationMap[businessLocation] || businessLocation;
 
         const apiMainProducts = await ApiMainProduct.findAll({
             where: {
                 business_location: {
-                    [Op.or]: [businessLocation, locationName]
+                    [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                 },
                 department: department
             },

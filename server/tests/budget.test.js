@@ -2,6 +2,10 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const jwt = require('jsonwebtoken');
+process.env.JWT_SECRET = 'budget-tests-only-secret-at-least-32-characters';
+process.env.GLOBAL_ADMIN_USER_IDS = '2';
+let currentAdmin = 1;
+require.cache[require.resolve('../db')] = { exports: { query: async () => [[{ id: 2, full_name: '테스트', business_location: 'GK', department: 'ITS', is_admin: currentAdmin }]] } };
 const { validateBudget, budgetYear } = require('../services/budgetValidation');
 let rows, writes, events, failOnWrite;
 const model = {
@@ -19,7 +23,7 @@ require.cache[require.resolve('../db/sequelize')] = { exports: { define: () => m
   catch (error) { rows = original; events.push('rollback'); throw error; }
 } } };
 const app = express(); app.use(express.json()); app.use(require('../routes/budget'));
-const auth = (admin) => jwt.sign({ user_id: 2, full_name: '테스트', admin }, process.env.JWT_SECRET || 'your_super_secret_jwt_key_2024', { expiresIn: '10m' });
+const auth = (admin) => { currentAdmin = admin; return jwt.sign({ user_id: 2, full_name: '테스트', admin }, process.env.JWT_SECRET, { expiresIn: '10m' }); };
 let server, base;
 before(async () => { server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); }); base = `http://127.0.0.1:${server.address().port}`; });
 after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
@@ -65,5 +69,14 @@ test('read validates year and retains the existing response contract', async () 
   assert.equal((await fetch(base + '?year=-1')).status, 400);
   const response = await fetch(base + '?year=2026');
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { year: 2026, budget: [{ site: 'GK사업소', department: 'ITS', amount: 1000, year: 2026 }] });
+  assert.deepEqual(await response.json(), { year: 2026, budget: [{ site: 'GK사업소', department: 'ITS', amount: 1000, year: 2026 }], editableSites: [] });
+});
+
+test('site admins cannot save another office budget', async () => {
+  process.env.GLOBAL_ADMIN_USER_IDS = '';
+  try {
+    assert.equal((await save([{ ...entry, site: 'CM' }])).status, 403);
+    assert.deepEqual(writes, []);
+    assert.equal((await save([entry])).status, 200);
+  } finally { process.env.GLOBAL_ADMIN_USER_IDS = '2'; }
 });

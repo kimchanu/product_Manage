@@ -1,3 +1,4 @@
+import { apiFetch } from '../../utils/apiFetch';
 import { businessLocations, normalizeLocation, reportLocation } from '../../utils/businessLocation';
 import React, { useState, useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -47,7 +48,7 @@ function IntegratedInputForm({ data, onDataChange, onSaveAll, onSaveToApiMain, o
       const businessLocationName = normalizeLocation(businessLocation);
 
       // 예산 조회
-      const budgetResponse = await fetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${currentYear}`);
+      const budgetResponse = await apiFetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${currentYear}`);
       if (!budgetResponse.ok) throw new Error("예산 조회 실패");
       const budgetData = await budgetResponse.json();
 
@@ -70,7 +71,7 @@ function IntegratedInputForm({ data, onDataChange, onSaveAll, onSaveToApiMain, o
       // 연간 총 입고 금액 조회 (기집행액) - 테이블이 없어도 예산은 표시해야 함
       let executedAmount = 0;
       try {
-        const statementResponse = await fetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
+        const statementResponse = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

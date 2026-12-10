@@ -108,9 +108,7 @@ router.post("/", async (req, res) => {
 
         const { ApiMainProduct } = require("../models/material"); // Ensure this is imported if not already, or use the one I will add at top
 
-        const locationMapping = {
-            "GK": "GK사업소"
-        };
+        const locationMapping = require('../services/businessLocation').names;
         const locationName = locationMapping[businessLocation] || businessLocation;
 
         let apiProducts = [];
@@ -119,7 +117,7 @@ router.post("/", async (req, res) => {
                 attributes: ['material_id', 'price', 'name', 'material_code', 'specification'],
                 where: {
                     business_location: {
-                        [Op.or]: [businessLocation, locationName]
+                        [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                     },
                     department: department
                 },

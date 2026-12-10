@@ -22,6 +22,9 @@ const adminRouter = require("./routes/admin");
 const statementApprovalRouter = require("./routes/statementApproval");
 
 const app = express();
+const authenticate = require('./middleware/authMiddleware');
+const inventoryAccess = require('./middleware/inventoryAccess').createInventoryAccess(require('./db'));
+require('./config/jwtSecret').getJwtSecret();
 
 app.use(cors());
 // 동영상 업로드를 위해 200MB 이상으로 설정
@@ -46,6 +49,9 @@ app.use((req, res, next) => {
 });
 
 // API 라우트 등록
+app.use(['/api/upload', '/api/materials', '/api/statistics', '/api/yearlyStatement'], authenticate, inventoryAccess);
+app.use('/api/statement', authenticate, (req, res, next) => req.path.startsWith('/approval') ? next() : inventoryAccess(req, res, next));
+app.use('/api/budget', authenticate);
 app.use("/api", register);
 app.use("/api", loginRoute);
 app.use("/api", protectedRoute);
@@ -70,6 +76,7 @@ app.use("/api/image", imageUploadRouter);
 app.use("/api/video", videoUploadRouter);
 app.use("/api/predictions", predictionRouter);
 app.use("/api/admin", adminRouter);
+app.use("/api/funding", require('./routes/funding'));
 
 // 라우트 등록 확인 로그
 console.log("✅ 라우트 등록 완료:");
@@ -85,5 +92,5 @@ app.use((req, res, next) => {
   next();
 });
 
-const PORT = 5000;
+const PORT = Number(process.env.PORT || 5000);
 app.listen(PORT, '0.0.0.0', () => console.log(`Server running on port ${PORT}`));

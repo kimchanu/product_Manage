@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/apiFetch';
 import { reportLocation } from '../utils/businessLocation';
 import React, { useState, useEffect, useCallback } from "react";
 import User_info from "./User_info";
@@ -143,7 +144,7 @@ const Modify = () => {
         department: userInfo.department
       });
 
-      const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials`, {
+      const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -232,7 +233,7 @@ const Modify = () => {
     }
 
     try {
-      const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials/output/${target.material_id}/${target.output_id}`, {
+      const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/output/${target.material_id}/${target.output_id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -269,7 +270,7 @@ const Modify = () => {
     }
 
     try {
-      const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials/output/${target.material_id}/${target.output_id}`, {
+      const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/output/${target.material_id}/${target.output_id}`, {
         body: JSON.stringify({
           business_location: reportLocation(user?.business_location, user?.apiBusinessLocation),
           department: user?.department
@@ -317,7 +318,7 @@ const Modify = () => {
     }
 
     try {
-      const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials/output/split/${splitTarget.material_id}/${splitTarget.output_id}`, {
+      const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/output/split/${splitTarget.material_id}/${splitTarget.output_id}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -425,7 +426,7 @@ const Modify = () => {
 
       console.log(`Sending batch update for ${updates.length} rows`);
 
-      const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials/output/batch-update`, {
+      const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/output/batch-update`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",

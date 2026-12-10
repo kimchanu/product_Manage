@@ -1,3 +1,4 @@
+import { apiFetch } from '../utils/apiFetch';
 import { reportLocation, normalizeLocation } from '../utils/businessLocation';
 import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -31,7 +32,7 @@ const Statement = ({ selectedBusinessLocation }) => {
             if (!user || !currentBusinessLocation) return;
 
             try {
-                const response = await fetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${year}`);
+                const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${year}`);
                 if (!response.ok) throw new Error("예산 조회 실패");
                 const data = await response.json();
                 console.log(data);
@@ -89,7 +90,7 @@ const Statement = ({ selectedBusinessLocation }) => {
                 setCategories(selectedCategories);
 
                 try {
-                    const response = await fetch(`${process.env.REACT_APP_API_URL}/api/statement/all-part-monthly`, {
+                    const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement/all-part-monthly`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
@@ -125,7 +126,7 @@ const Statement = ({ selectedBusinessLocation }) => {
             }
             setCategories(selectedCategories);
             try {
-                const response = await fetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
+                const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({

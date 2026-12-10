@@ -1,6 +1,7 @@
 const express = require("express");
 const db = require("../db"); // Promise pool
 const router = express.Router();
+const { hashPassword, validPassword, ensurePasswordStorage } = require('../services/passwords');
 
 router.post("/register", async (req, res) => {
   const { username, password, full_name, position, email, business_location, department } = req.body;
@@ -14,6 +15,7 @@ router.post("/register", async (req, res) => {
   }
 
   const validPositions = ["사원", "대리", "과장", "차장", "부장"];
+  if (!validPassword(password)) return res.status(400).json({ message: '비밀번호는 4자 이상, UTF-8 기준 72바이트 이하로 입력해 주세요.' });
   if (!validPositions.includes(position)) {
     return res.status(400).json({ message: "직급이 유효하지 않습니다." });
   }
@@ -30,10 +32,8 @@ router.post("/register", async (req, res) => {
 
   try {
     // 중복 아이디 검사
-    console.log("중복 아이디 검사 쿼리 실행, username:", username);
     const [checkResults] = await db.query("SELECT username FROM users WHERE username = ?", [username]);
 
-    console.log("중복 검사 결과:", checkResults);
 
     if (checkResults.length > 0) {
       return res.status(409).json({ message: "이미 존재하는 아이디입니다." });
@@ -44,16 +44,15 @@ router.post("/register", async (req, res) => {
       INSERT INTO users (username, password, full_name, position, email, business_location, department)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `;
-    const values = [username, password, full_name, position, email, business_location, department];
+    await ensurePasswordStorage(db);
+    const values = [username, await hashPassword(password), full_name, position, email, business_location, department];
 
-    console.log("회원가입 쿼리 실행, 값:", values);
     const [result] = await db.query(insertSql, values);
 
-    console.log("회원가입 성공, 결과:", result);
     res.status(201).json({ message: "회원가입 성공!" });
   } catch (error) {
-    console.error("회원가입 오류:", error);
-    res.status(500).json({ message: "서버 오류로 회원가입에 실패했습니다." });
+    console.error('Registration failed:', error.code || error.name);
+    res.status(error.status || 500).json({ message: error.status ? error.message : '서버 오류로 회원가입에 실패했습니다.' });
   }
 });
 

@@ -1,6 +1,7 @@
 import { reportLocation } from '../utils/businessLocation';
-import React, { useState, useEffect } from "react";
-import User_info from "./User_info";
+import React, { useState, useEffect, useCallback } from "react";
+import UserInfo from "./User_info";
+import GroupedMaterialList from './Output/GroupedMaterialList';
 
 const normalizeDate = (value) => {
   if (!value) return null;
@@ -13,19 +14,18 @@ const MaterialOutputPage = () => {
   const [materials, setMaterials] = useState([]);
   const [selectedMaterials, setSelectedMaterials] = useState([]);
   const [user, setUser] = useState(null);
-  const [search, setSearch] = useState("");
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: "asc" });
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [comment, setComment] = useState("");
   const [date, setDate] = useState("");
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     if (!user?.business_location || !user?.department) {
-      console.log("Missing user info:", user);
       return;
     }
 
-    console.log("Fetching data with user info:", user);
-
+    setLoading(true);
+    setLoadError('');
     try {
       const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials`, {
         method: "POST",
@@ -39,8 +39,6 @@ const MaterialOutputPage = () => {
         }),
       });
 
-      console.log("Server response status:", response.status);
-
       if (!response.ok) {
         const errorData = await response.json();
         console.error("Server error response:", errorData);
@@ -48,8 +46,6 @@ const MaterialOutputPage = () => {
       }
 
       const result = await response.json();
-      console.log("Received materials data:", result);
-
       if (!Array.isArray(result)) {
         console.error("Invalid data format received:", result);
         throw new Error("자재 데이터가 올바른 형식이 아닙니다.");
@@ -58,20 +54,19 @@ const MaterialOutputPage = () => {
     } catch (error) {
       console.error("서버 요청 오류:", error);
       setMaterials([]);
-    }
-  };
-
-  useEffect(() => {
-    if (user) {
-      console.log("User info updated, fetching data...");
-      fetchData();
+      setLoadError(error.message || '자재 데이터를 불러오지 못했습니다.');
+    } finally {
+      setLoading(false);
     }
   }, [user]);
 
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
   const handleSelect = (material) => {
-    if (!selectedMaterials.some((m) => m.material_id === material.material_id)) {
-      setSelectedMaterials([...selectedMaterials, { ...material, outputQty: 0 }]);
-    }
+    setSelectedMaterials(previous => previous.some(item => item.material_id === material.material_id)
+      ? previous : [...previous, { ...material, outputQty: 0 }]);
   };
 
   const handleQtyChange = (id, value) => {
@@ -95,47 +90,6 @@ const MaterialOutputPage = () => {
 
   const handleRemove = (id) => {
     setSelectedMaterials((prev) => prev.filter((mat) => mat.material_id !== id));
-  };
-
-  const handleSort = (key) => {
-    let direction = "asc";
-    if (sortConfig.key === key && sortConfig.direction === "asc") {
-      direction = "desc";
-    }
-    setSortConfig({ key, direction });
-  };
-
-  const getSortIcon = (key) => {
-    if (sortConfig.key !== key) return "↕️";
-    return sortConfig.direction === "asc" ? "⬆️" : "⬇️";
-  };
-
-  const getSortedMaterials = () => {
-    const searchLower = search.toLowerCase();
-    let filtered = materials
-      .map((m) => ({
-        ...m,
-        stock: (m.total_input_quantity || 0) - (m.total_output_quantity || 0),
-      }))
-      .filter((m) =>
-        ((m.material_code?.toLowerCase() || "").includes(searchLower) ||
-          (m.name?.toLowerCase() || "").includes(searchLower) ||
-          (m.specification?.toLowerCase() || "").includes(searchLower)) &&
-        m.stock >= 1
-      );
-
-    if (sortConfig.key) {
-      filtered.sort((a, b) => {
-        const aValue = sortConfig.key === "stock" ? a.stock : a[sortConfig.key];
-        const bValue = sortConfig.key === "stock" ? b.stock : b[sortConfig.key];
-
-        if (aValue < bValue) return sortConfig.direction === "asc" ? -1 : 1;
-        if (aValue > bValue) return sortConfig.direction === "asc" ? 1 : -1;
-        return 0;
-      });
-    }
-
-    return filtered;
   };
 
   const handleSave = async () => {
@@ -201,52 +155,8 @@ const MaterialOutputPage = () => {
 
   return (
     <div className="ws-output-columns">
-      <User_info setUser={setUser} />
-
-      <div>
-        <h2 className="text-xl font-bold mb-2">자재 목록</h2>
-        <input
-          type="text"
-          placeholder="🔍 검색 (자재코드, 이름, 규격)"
-          className="border px-2 py-1 mb-2 w-full"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <div className="overflow-y-auto max-h-[600px] border rounded">
-          <table className="w-full border text-sm">
-            <thead>
-              <tr className="bg-gray-100">
-                <th className="border p-2">대분류</th>
-                <th className="border p-2">중분류</th>
-                <th className="border p-2">소분류</th>
-                <th className="border p-2">품명</th>
-                <th className="border p-2">규격</th>
-                <th className="border p-2">단가</th>
-                <th className="border p-2 cursor-pointer" onClick={() => handleSort("stock")}>재고 {getSortIcon("stock")}</th>
-                <th className="border p-2 cursor-pointer" onClick={() => handleSort("material_code")}>자재코드 {getSortIcon("material_code")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {getSortedMaterials().map((material) => (
-                <tr
-                  key={material.material_id}
-                  className="cursor-pointer hover:bg-blue-100"
-                  onClick={() => handleSelect(material)}
-                >
-                  <td className="border p-2">{material.big_category}</td>
-                  <td className="border p-2">{material.category}</td>
-                  <td className="border p-2">{material.sub_category}</td>
-                  <td className="border p-2">{material.name}</td>
-                  <td className="border p-2">{material.specification}</td>
-                  <td className="border p-2 text-right">{material.price?.toLocaleString()}</td>
-                  <td className="border p-2 text-right">{(material.total_input_quantity - material.total_output_quantity).toLocaleString()}</td>
-                  <td className="border p-2">{material.material_code}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <UserInfo setUser={setUser} />
+      <GroupedMaterialList materials={materials} selectedMaterials={selectedMaterials} onSelect={handleSelect} loading={loading} error={loadError} onRetry={fetchData} />
 
       <div>
         <h2 className="text-xl font-bold mb-2">출고 대상</h2>

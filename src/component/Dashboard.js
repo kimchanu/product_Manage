@@ -11,8 +11,8 @@ export default function Dashboard({ businessLocation: site, onSiteChange }) {
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1;
-  const [year, setYear] = useState(currentMonth === 1 ? currentYear - 1 : currentYear);
-  const [endMonth, setEndMonth] = useState(currentMonth === 1 ? 12 : currentMonth - 1);
+  const [year, setYear] = useState(currentYear);
+  const [endMonth, setEndMonth] = useState(currentMonth);
   const [dept, setDept] = useState('전체');
   const [measure, setMeasure] = useState('input');
   const [cumulative, setCumulative] = useState(false);

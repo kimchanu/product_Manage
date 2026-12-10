@@ -198,7 +198,7 @@ router.post("/", authMiddleware, async (req, res) => {
         const { title, content, category, is_notice, is_important, is_top } = req.body;
         const author = req.user.full_name;
         const author_id = req.user.user_id;
-        const isAdmin = Number(req.user.admin || 0) >= 1;
+        const isAdmin = require('../services/businessLocation').isGlobalAdmin(req.user);
 
         if (!title || !content || !author) {
             return res.status(400).json({ error: "제목, 내용, 작성자를 모두 입력해 주세요." });
@@ -256,7 +256,7 @@ router.put("/:id", authMiddleware, async (req, res) => {
         const post = posts[0];
         const isAuthorById = post.author_id && Number(post.author_id) === Number(user_id);
         const isAuthorByName = !post.author_id && post.author && post.author === full_name;
-        const isAdmin = Number(admin || 0) >= 1;
+        const isAdmin = require('../services/businessLocation').isGlobalAdmin(req.user);
 
         if (!isAuthorById && !isAuthorByName && !isAdmin) {
             return res.status(403).json({ error: "수정 권한이 없습니다." });
@@ -302,7 +302,7 @@ router.delete("/:id", authMiddleware, async (req, res) => {
         const post = posts[0];
         const isAuthorById = post.author_id && Number(post.author_id) === Number(user_id);
         const isAuthorByName = !post.author_id && post.author && post.author === full_name;
-        const isAdmin = Number(admin || 0) >= 1;
+        const isAdmin = require('../services/businessLocation').isGlobalAdmin(req.user);
 
         if (!isAuthorById && !isAuthorByName && !isAdmin) {
             return res.status(403).json({ error: "삭제 권한이 없습니다." });

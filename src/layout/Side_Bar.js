@@ -37,6 +37,7 @@ export default function Sidebar({ onSelectBusinessLocation, selectedBusinessLoca
       </>)}
       {item('/Statement_page', '자재수불명세서', FiFileText)}
       {item('/statement-approvals', '전자결재', FiEdit)}
+      {item('/funding', '소요자금·예산 집행', FiDollarSign)}
       {isAdmin && <div className="ws-nav-admin">{item('/admin', '관리자', FiSettings)}{item('/Budget', '예산 관리', FiDollarSign)}{item('/Input_manual_page', '수동 입고', FiEdit)}</div>}
       {item('/mypage', '마이페이지', FiUser)}
     </nav>

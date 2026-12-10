@@ -1,6 +1,8 @@
 const express = require("express");
 const db = require("../db");
 const authMiddleware = require("../middleware/authMiddleware");
+const { isGlobalAdmin, locationVariants, locationCode } = require('../services/businessLocation');
+const { hashPassword, ensurePasswordStorage } = require('../services/passwords');
 
 const router = express.Router();
 
@@ -91,6 +93,10 @@ router.get('/popups/active', async (req, res) => {
 });
 
 router.use(requireAdmin);
+router.use((req, res, next) => {
+  if (isGlobalAdmin(req.user) || req.path === '/overview' || /^\/users(?:\/|$)/.test(req.path)) return next();
+  return res.status(403).json({ error: '공용 게시판·공지·팝업 관리는 전체 관리자만 가능합니다.' });
+});
 
 router.get("/overview", async (req, res) => {
   try {
@@ -101,7 +107,8 @@ router.get("/overview", async (req, res) => {
         COUNT(*) AS totalUsers,
         SUM(CASE WHEN COALESCE(is_admin, 0) >= 1 THEN 1 ELSE 0 END) AS adminUsers
       FROM users
-    `);
+      WHERE (? = 1 OR business_location IN (?))
+    `, [isGlobalAdmin(req.user) ? 1 : 0, locationVariants(req.user.business_location).length ? locationVariants(req.user.business_location) : ['']]);
 
     const [postStatsRows] = await db.query(`
       SELECT
@@ -131,9 +138,10 @@ router.get("/overview", async (req, res) => {
         department,
         COALESCE(is_admin, 0) AS is_admin
       FROM users
+      WHERE (? = 1 OR business_location IN (?))
       ORDER BY ${userOrderColumn} DESC
       LIMIT 5
-    `);
+    `, [isGlobalAdmin(req.user) ? 1 : 0, locationVariants(req.user.business_location).length ? locationVariants(req.user.business_location) : ['']]);
 
     const [recentPosts] = await db.query(`
       SELECT
@@ -153,6 +161,7 @@ router.get("/overview", async (req, res) => {
     `);
 
     res.json({
+      permissions: { globalAdmin: isGlobalAdmin(req.user), businessLocation: req.user.business_location },
       summary: {
         totalUsers: Number(userStatsRows[0]?.totalUsers || 0),
         adminUsers: Number(userStatsRows[0]?.adminUsers || 0),
@@ -190,15 +199,16 @@ router.get("/users", async (req, res) => {
           COALESCE(is_admin, 0) AS is_admin
         FROM users
         WHERE
+          (? = 1 OR business_location IN (?)) AND (
           ? = '%%'
           OR username LIKE ?
           OR full_name LIKE ?
           OR email LIKE ?
           OR department LIKE ?
-          OR business_location LIKE ?
+          OR business_location LIKE ?)
         ORDER BY ${userOrderColumn} DESC
       `,
-      [keyword, keyword, keyword, keyword, keyword, keyword]
+      [isGlobalAdmin(req.user) ? 1 : 0, locationVariants(req.user.business_location).length ? locationVariants(req.user.business_location) : [''], keyword, keyword, keyword, keyword, keyword, keyword]
     );
 
     res.json({ users: rows });
@@ -221,19 +231,26 @@ router.put("/users/:id", async (req, res) => {
       password,
     } = req.body;
 
-    const [users] = await db.query("SELECT id FROM users WHERE id = ? LIMIT 1", [id]);
+    const [users] = await db.query("SELECT id, business_location, COALESCE(is_admin, 0) AS is_admin FROM users WHERE id = ? LIMIT 1", [id]);
     if (users.length === 0) {
       return res.status(404).json({ error: "회원을 찾을 수 없습니다." });
     }
+    if (!isGlobalAdmin(req.user)) {
+      if (locationCode(users[0].business_location) !== locationCode(req.user.business_location) || !locationCode(req.user.business_location) || locationCode(business_location) !== locationCode(req.user.business_location) || Number(users[0].is_admin) >= 1 || Number(is_admin || 0) !== 0) {
+        return res.status(403).json({ error: '소속 사업소의 일반 회원만 수정할 수 있습니다. 관리자 지정과 소속 변경은 전체 관리자에게 요청해 주세요.' });
+      }
+    }
+    if ((!locationCode(business_location) && business_location !== '본사') || !['ITS', '시설', '기전', '관리', '경영지원'].includes(department) || ![0, 1].includes(Number(is_admin || 0))) return res.status(400).json({ error: '소속과 권한 값을 확인해 주세요.' });
 
     if (password && String(password).trim()) {
+      await ensurePasswordStorage(db);
       await db.query(
         `
           UPDATE users
           SET full_name = ?, position = ?, email = ?, business_location = ?, department = ?, is_admin = ?, password = ?
           WHERE id = ?
         `,
-        [full_name, position, email, business_location, department, Number(is_admin || 0), password, id]
+        [full_name, position, email, business_location, department, Number(is_admin || 0), await hashPassword(password), id]
       );
     } else {
       await db.query(
@@ -248,8 +265,8 @@ router.put("/users/:id", async (req, res) => {
 
     res.json({ message: "회원 정보를 수정했습니다." });
   } catch (error) {
-    console.error("Admin user update error:", error);
-    res.status(500).json({ error: "회원 정보를 수정하지 못했습니다." });
+    console.error('Admin user update failed:', error.code || error.name);
+    res.status(error.status || 500).json({ error: error.status ? error.message : '회원 정보를 수정하지 못했습니다.' });
   }
 });
 

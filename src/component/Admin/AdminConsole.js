@@ -84,6 +84,7 @@ function AdminConsole() {
   const loadOverview = async () => {
     const data = await apiFetch("/api/admin/overview");
     setOverview(data);
+    return data;
   };
 
   const loadUsers = async (search = "") => {
@@ -136,14 +137,14 @@ function AdminConsole() {
       try {
         setLoading(true);
         setError("");
+        const data = await loadOverview();
+        const initialLocation = normalizeLocation(data.permissions?.businessLocation) || 'GK사업소';
+        setApprovalBusinessLocation(initialLocation);
         const results = await Promise.allSettled([
-          loadOverview(),
           loadUsers(""),
-          loadApprovalSettings("GK사업소"),
-          loadApprovalCandidates("GK사업소"),
-          loadPosts(""),
-          loadNotices(),
-          loadPopups(),
+          loadApprovalSettings(initialLocation),
+          loadApprovalCandidates(initialLocation),
+          ...(data.permissions?.globalAdmin ? [loadPosts(''), loadNotices(), loadPopups()] : []),
         ]);
         const failures = results.filter((result) => result.status === 'rejected');
         if (failures.length) setError([...new Set(failures.map((result) => result.reason.message))].join(' '));
@@ -408,7 +409,7 @@ function AdminConsole() {
       ) : (
         <>
           <div className="ws-tabs">
-            {tabs.map((tab) => (
+            {tabs.filter(tab => overview.permissions?.globalAdmin || ['overview', 'users', 'approvals'].includes(tab.key)).map((tab) => (
               <button
                 key={tab.key}
                 type="button"
@@ -426,6 +427,7 @@ function AdminConsole() {
 
           {activeTab === "users" && (
             <UsersTab
+              globalAdmin={Boolean(overview.permissions?.globalAdmin)}
               users={users}
               userSearch={userSearch}
               setUserSearch={setUserSearch}
@@ -439,6 +441,7 @@ function AdminConsole() {
 
           {activeTab === "approvals" && (
             <ApprovalsTab
+              allowedSites={overview.permissions?.globalAdmin ? businessLocations : [normalizeLocation(overview.permissions?.businessLocation)].filter(Boolean)}
               approvalBusinessLocation={approvalBusinessLocation}
               onBusinessLocationChange={handleApprovalLocationChange}
               approvalSettings={approvalSettings}
@@ -558,6 +561,7 @@ function OverviewTab({ overview, formatDate }) {
 }
 
 function ApprovalsTab({
+  allowedSites,
   approvalBusinessLocation,
   onBusinessLocationChange,
   approvalSettings,
@@ -568,7 +572,7 @@ function ApprovalsTab({
   saving,
 }) {
   const departments = ["ITS", "시설", "기전"];
-  const locationOptions = businessLocations.map(name => ({ value: name, label: name }));
+  const locationOptions = allowedSites.map(name => ({ value: name, label: name }));
 
   return (
     <section className="grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
@@ -660,6 +664,7 @@ function ApprovalsTab({
 }
 
 function UsersTab({
+  globalAdmin,
   users,
   userSearch,
   setUserSearch,
@@ -726,13 +731,14 @@ function UsersTab({
       <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-lg font-semibold text-slate-900">회원 정보 수정</h2>
         {selectedUser ? (
-          <div className="mt-4 space-y-3">
+          <fieldset disabled={!globalAdmin && Number(selectedUser.is_admin) >= 1} className="mt-4 space-y-3">
             <Field label="사번" value={selectedUser.username} disabled />
             <Field label="이름" value={selectedUser.full_name || ""} onChange={(value) => setSelectedUser((prev) => ({ ...prev, full_name: value }))} />
             <Field label="직급" value={selectedUser.position || ""} onChange={(value) => setSelectedUser((prev) => ({ ...prev, position: value }))} />
             <Field label="이메일" value={selectedUser.email || ""} onChange={(value) => setSelectedUser((prev) => ({ ...prev, email: value }))} />
             <label className="block text-sm text-slate-600">사업소
               <select aria-label="회원 사업소" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                disabled={!globalAdmin}
                 value={selectedUser.business_location}
                 onChange={(event) => setSelectedUser(prev => ({ ...prev, business_location: event.target.value }))}>
                 {!accountLocations.includes(selectedUser.business_location) && <option value={selectedUser.business_location}>{selectedUser.business_location || '사업소 선택'}</option>}
@@ -741,11 +747,11 @@ function UsersTab({
             </label>
             <Field label="부서" value={selectedUser.department || ""} onChange={(value) => setSelectedUser((prev) => ({ ...prev, department: value }))} />
             <Field label="새 비밀번호" type="password" value={selectedUser.password || ""} onChange={(value) => setSelectedUser((prev) => ({ ...prev, password: value }))} />
-            <Field label="권한 숫자" type="number" value={selectedUser.is_admin} onChange={(value) => setSelectedUser((prev) => ({ ...prev, is_admin: Number(value || 0) }))} />
+            <label className="block text-sm text-slate-600">권한<select disabled={!globalAdmin} value={Number(selectedUser.is_admin || 0)} onChange={event => setSelectedUser(prev => ({ ...prev, is_admin: Number(event.target.value) }))}><option value={0}>일반 사용자</option><option value={1}>사업소 관리자</option></select></label>
             <button type="button" onClick={handleUserSave} disabled={saving} className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white disabled:opacity-60">
               저장
             </button>
-          </div>
+          </fieldset>
         ) : (
           <p className="mt-4 text-sm text-slate-500">왼쪽에서 회원을 선택해 주세요.</p>
         )}

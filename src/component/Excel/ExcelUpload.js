@@ -1,87 +1,19 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
-import { v4 as uuidv4 } from "uuid";
+import { formatRows, extractDetectedYear, readWorkbookRows } from './excelUploadModel';
 
-const MAX_IMPORT_COLUMN_INDEX = 74;
-const INPUT_MONTH_COLUMN_INDEXES = [13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35];
-const OUTPUT_MONTH_COLUMN_INDEXES = [42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64];
-
-const normalizeText = (value) => String(value ?? "").trim();
-
-const parseNumber = (value) => {
-  const number = Number(normalizeText(value).replace(/,/g, ""));
-  return Number.isFinite(number) ? number : 0;
-};
-
-const findDataStartIndex = (rows) => {
-  const headerRowIndex = rows.findIndex((row) =>
-    normalizeText(row?.[1]).replace(/\s+/g, "").includes("자재코드")
-  );
-
-  if (headerRowIndex < 0) {
-    throw new Error("자재코드 헤더를 찾을 수 없습니다.");
-  }
-
-  const dataStartIndex = rows.findIndex(
-    (row, index) =>
-      index > headerRowIndex &&
-      (normalizeText(row?.[1]) || normalizeText(row?.[6])) &&
-      !normalizeText(row?.[1]).replace(/\s+/g, "").includes("자재코드")
-  );
-
-  if (dataStartIndex < 0) {
-    throw new Error("업로드할 자재 데이터를 찾을 수 없습니다.");
-  }
-
-  return dataStartIndex;
-};
-
-const formatRows = (rows) => {
-  const dataStartIndex = findDataStartIndex(rows);
-
-  return rows
-    .slice(dataStartIndex)
-    .filter((row) => normalizeText(row?.[1]) || normalizeText(row?.[6]))
-    .map((row) => ({
-      id: uuidv4(),
-      자재코드: normalizeText(row[1]),
-      위치: normalizeText(row[2]),
-      대분류: normalizeText(row[3]),
-      중분류: normalizeText(row[4]),
-      소분류: normalizeText(row[5]),
-      품명: normalizeText(row[6]),
-      규격: normalizeText(row[7]),
-      제조사: normalizeText(row[8]),
-      거래처: normalizeText(row[9]),
-      단위: normalizeText(row[10]),
-      단가: parseNumber(row[11]),
-      적정수량: parseNumber(row[72]),
-      inputCarryover: parseNumber(row[12]),
-      outputCarryover: parseNumber(row[41]),
-      monthlyInputs: INPUT_MONTH_COLUMN_INDEXES.map((index) => parseNumber(row[index])),
-      monthlyOutputs: OUTPUT_MONTH_COLUMN_INDEXES.map((index) => parseNumber(row[index])),
-    }));
-};
-
-const extractDetectedYear = (rows, fileName) => {
-  const sourceText = `${fileName} ${rows
-    .slice(0, 5)
-    .flat()
-    .filter(Boolean)
-    .join(" ")}`;
-  const match = sourceText.match(/(20\d{2})\s*년?/);
-  return match ? Number(match[1]) : null;
-};
-
-function ExcelUpload({ setCsvData, onUploadInfo, onDetectedYear }) {
+function ExcelUpload({ setCsvData, onUploadInfo, onDetectedYear, disabled = false }) {
   const inputRef = useRef(null);
+  const requestId = useRef(0);
+  useEffect(() => () => { requestId.current += 1; }, []);
   const [parsedData, setParsedData] = useState([]);
   const [fileName, setFileName] = useState("");
   const [isParsing, setIsParsing] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const applyParsedRows = (rows, uploadedFileName) => {
+  const applyParsedRows = (rows, uploadedFileName, currentRequest) => {
+    if (currentRequest !== requestId.current) return;
     const formattedData = formatRows(rows);
     const detectedYear = extractDetectedYear(rows, uploadedFileName);
 
@@ -110,37 +42,21 @@ function ExcelUpload({ setCsvData, onUploadInfo, onDetectedYear }) {
     }
   };
 
-  const parseExcelFile = async (file) => {
+  const parseExcelFile = async (file, currentRequest) => {
     const arrayBuffer = await file.arrayBuffer();
     const workbook = XLSX.read(arrayBuffer, { type: "array", cellDates: true });
-    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-
-    if (!worksheet) {
-      throw new Error("엑셀 시트를 찾을 수 없습니다.");
-    }
-
-    const decodedRange = XLSX.utils.decode_range(worksheet["!ref"] || "A1");
-    const rows = XLSX.utils.sheet_to_json(worksheet, {
-      header: 1,
-      defval: "",
-      raw: true,
-      range: {
-        s: { r: 0, c: 0 },
-        e: { r: decodedRange.e.r, c: Math.min(decodedRange.e.c, MAX_IMPORT_COLUMN_INDEX) },
-      },
-    });
-
-    applyParsedRows(rows, file.name);
+    applyParsedRows(readWorkbookRows(workbook), file.name, currentRequest);
   };
 
-  const parseCsvFile = (file) =>
+  const parseCsvFile = (file, currentRequest) =>
     new Promise((resolve, reject) => {
       Papa.parse(file, {
         header: false,
         skipEmptyLines: false,
         complete: (result) => {
           try {
-            applyParsedRows(result.data, file.name);
+            if (result.errors.length) throw new Error('CSV 형식 오류: ' + result.errors[0].message);
+            applyParsedRows(result.data, file.name, currentRequest);
             resolve();
           } catch (error) {
             reject(error);
@@ -152,7 +68,9 @@ function ExcelUpload({ setCsvData, onUploadInfo, onDetectedYear }) {
 
   const handleFileUpload = async (event) => {
     const file = event.target.files[0];
-    if (!file) return;
+    if (!file || disabled || isParsing) return;
+    const currentRequest = ++requestId.current;
+    event.target.value = '';
 
     setIsParsing(true);
     setErrorMessage("");
@@ -163,15 +81,17 @@ function ExcelUpload({ setCsvData, onUploadInfo, onDetectedYear }) {
 
     try {
       if (file.name.toLowerCase().endsWith(".csv")) {
-        await parseCsvFile(file);
-      } else { 
-        await parseExcelFile(file);
+        await parseCsvFile(file, currentRequest);
+      } else if (/\.xlsx?$/i.test(file.name)) {
+        await parseExcelFile(file, currentRequest);
+      } else {
+        throw new Error("지원 형식은 .xlsx, .xls, .csv입니다.");
       }
     } catch (error) {
       console.error("파일 파싱 오류:", error);
-      setErrorMessage(error.message || "파일을 읽는 중 오류가 발생했습니다.");
+      if (currentRequest === requestId.current) setErrorMessage(error.message || "파일을 읽는 중 오류가 발생했습니다.");
     } finally {
-      setIsParsing(false);
+      if (currentRequest === requestId.current) setIsParsing(false);
     }
   };
 
@@ -181,6 +101,7 @@ function ExcelUpload({ setCsvData, onUploadInfo, onDetectedYear }) {
         ref={inputRef}
         type="file"
         accept=".xlsx,.xls,.csv"
+        disabled={disabled || isParsing}
         onChange={handleFileUpload}
         className="hidden"
       />
@@ -188,7 +109,7 @@ function ExcelUpload({ setCsvData, onUploadInfo, onDetectedYear }) {
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        disabled={isParsing}
+        disabled={disabled || isParsing}
         className="w-full rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-center transition hover:border-blue-400 hover:bg-blue-50 disabled:cursor-wait disabled:opacity-60"
       >
         <span className="block text-base font-semibold text-slate-700">

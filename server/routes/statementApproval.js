@@ -11,8 +11,19 @@ const {
 } = require("../services/statementApprovalService");
 
 const router = express.Router();
+const { assertWriteScope, isGlobalAdmin, locationCode } = require('../services/businessLocation');
 
 router.use(authMiddleware);
+router.use((req, res, next) => {
+  try {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.body.businessLocation) assertWriteScope(req.user, req.body.businessLocation, req.body.department, req.path === '/approver');
+    if (['/settings', '/approver-candidates'].includes(req.path) && !isGlobalAdmin(req.user)) {
+      if (!locationCode(req.user.business_location)) return res.status(403).json({ message: '소속 사업소의 관리자만 접근할 수 있습니다.' });
+      req.query.businessLocation = locationCode(req.user.business_location);
+    }
+    next();
+  } catch (err) { res.status(err.status || 403).json({ message: err.message }); }
+});
 router.use('/workspace', require('./approvalWorkspace'));
 
 const parseUserId = (value) => Number(value || 0);
@@ -137,7 +148,7 @@ router.put("/approver", requireAdmin, async (req, res) => {
 
     const [users] = await db.query(
       `
-        SELECT id, full_name, position
+        SELECT id, full_name, position, business_location
         FROM users
         WHERE id = ?
         LIMIT 1
@@ -150,6 +161,7 @@ router.put("/approver", requireAdmin, async (req, res) => {
     }
 
     const approver = users[0];
+    if (locationCode(approver.business_location) !== locationCode(businessLocation)) return res.status(400).json({ message: '같은 사업소의 승인자를 선택해 주세요.' });
     await db.query(
       `
         INSERT INTO statement_approval_settings (

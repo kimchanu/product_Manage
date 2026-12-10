@@ -146,15 +146,13 @@ router.post("/", async (req, res) => {
 
         // 🔹 ApiMainProduct 데이터 조회 (정적 테이블) - Groupware 초기 데이터
         // 사업소 이름 매핑 (Code -> Name)
-        const locationMap = {
-            'GK': 'GK사업소',
-        };
+        const locationMap = require('../services/businessLocation').names;
         const locationName = locationMap[businessLocation] || businessLocation;
 
         const apiMainProducts = await ApiMainProduct.findAll({
             where: {
                 business_location: {
-                    [Op.or]: [businessLocation, locationName]
+                    [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                 },
                 department: department
             },
@@ -591,15 +589,13 @@ router.post("/all-part-monthly", async (req, res) => {
 
                 // 🔹 ApiMainProduct 데이터 조회 및 처리 (전파트 월간)
                 // 사업소 이름 매핑 (Code -> Name)
-                const locationMap = {
-                    'GK': 'GK사업소',
-                };
+                const locationMap = require('../services/businessLocation').names;
                 const locationName = locationMap[businessLocation] || businessLocation;
 
                 const apiMainProducts = await ApiMainProduct.findAll({
                     where: {
                         business_location: {
-                            [Op.or]: [businessLocation, locationName]
+                            [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                         },
                         department: department
                     },
@@ -779,12 +775,7 @@ router.post("/all-part-monthly", async (req, res) => {
                 console.error(`   - 오류 메시지:`, deptError.message);
                 console.error(`   - 스택 트레이스:`, deptError.stack);
 
-                // 오류 발생 시 빈 데이터로 초기화하여 다음 부서 처리에 영향 없도록 함
-                allPartData[department] = {
-                    byCategory: {},
-                    total: { prevStock: 0, input: 0, output: 0, remaining: 0 },
-                    yearTotalInputAmount: 0
-                };
+                throw deptError;
 
                 // 부서별 카테고리 정의 (오류 시 빈 카테고리로 초기화)
                 if (department === "ITS") {
@@ -875,10 +866,7 @@ router.post("/yearly-trend", async (req, res) => {
         const departments = ["ITS", "시설", "기전"];
 
         // 1. 사업소 정규화
-        const locationMap = {
-            'GK': 'GK사업소',
-            // 필요 시 추가
-        };
+        const locationMap = require('../services/businessLocation').names;
         const locationName = locationMap[businessLocation] || businessLocation;
 
         // 2. 날짜 범위 설정 (1월 1일 ~ 12월 31일)
@@ -926,7 +914,7 @@ router.post("/yearly-trend", async (req, res) => {
                         attributes: ['material_id', 'price'],
                         where: {
                             business_location: {
-                                [Op.or]: [businessLocation, locationName]
+                                [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                             },
                             department: department
                         },
@@ -941,7 +929,7 @@ router.post("/yearly-trend", async (req, res) => {
                         }
                     });
                 } catch (apiErr) {
-                    console.warn(`ApiMainProduct price fetch failed for ${department} (ignored):`, apiErr.message);
+                    throw apiErr;
                 }
 
                 // -----------------------------------------------------
@@ -1014,7 +1002,7 @@ router.post("/yearly-trend", async (req, res) => {
                 const apiInputs = await ApiMainProduct.findAll({
                     where: {
                         business_location: {
-                            [Op.or]: [businessLocation, locationName]
+                            [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                         },
                         department: department,
                         date: {
@@ -1036,7 +1024,7 @@ router.post("/yearly-trend", async (req, res) => {
 
             } catch (deptErr) {
                 console.error(`Error processing department ${department}:`, deptErr.message);
-                // Continue to next department
+                throw deptErr;
             }
         }
 

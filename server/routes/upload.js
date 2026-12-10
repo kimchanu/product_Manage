@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const db = require("../db");
+const { createUploadHandler } = require("../services/materialUpload");
 const { assertPeriodUnlocked } = require("../services/statementApprovalService");
 
 const parseNumber = (value) => {
@@ -26,58 +27,7 @@ const getMonthEndDate = (year, monthIndex) => {
   return toMysqlDateTime(new Date(year, monthIndex + 1, 0));
 };
 
-router.post("/", async (req, res) => {
-  const dataSize = Buffer.byteLength(JSON.stringify(req.body), "utf8") / (1024 * 1024);
-  console.log(`업로드 데이터 크기: ${dataSize.toFixed(2)}MB`);
-
-  const { businessLocation, department, username, selectedYear, csvData } = req.body;
-  const importYear = Number(selectedYear);
-
-  if (!businessLocation || !department || !username || !Array.isArray(csvData) || csvData.length === 0) {
-    return res.status(400).json({ message: "사업소, 부서, 사용자, 업로드 데이터가 모두 필요합니다." });
-  }
-
-  if (!Number.isInteger(importYear) || importYear < 2000 || importYear > 2100) {
-    return res.status(400).json({ message: "유효한 기준 연도를 선택해주세요." });
-  }
-
-  const inputTable = `${businessLocation}_${department}_input`;
-  const outputTable = `${businessLocation}_${department}_output`;
-  const productTable = `${businessLocation}_${department}_product`;
-
-  try {
-    const carryoverDate = new Date(importYear - 1, 11, 31);
-    await assertPeriodUnlocked({
-      businessLocation,
-      department,
-      date: carryoverDate,
-      actionLabel: "등록",
-    });
-
-    const tableExists = await checkTableExists(inputTable);
-    if (tableExists) {
-      return res.status(400).json({ message: "이미 등록되었습니다. 저장이 안되었습니다!" });
-    }
-
-    await createTables(inputTable, outputTable, productTable);
-
-    const summary = await insertDataWithTransaction(
-      inputTable,
-      outputTable,
-      productTable,
-      businessLocation,
-      department,
-      username,
-      csvData,
-      importYear
-    );
-
-    res.status(200).json({ message: `${importYear}년 자재 데이터가 저장되었습니다.`, summary });
-  } catch (err) {
-    console.error("Error:", err);
-    res.status(500).json({ message: err.message || "Server error!" });
-  }
-});
+router.post("/", createUploadHandler({ db, assertPeriodUnlocked, createTables, insertDataWithTransaction }));
 
 async function checkTableExists(tableName) {
   const connection = await db.getConnection();
@@ -95,7 +45,7 @@ async function checkTableExists(tableName) {
   }
 }
 
-async function createTables(inputTable, outputTable, productTable) {
+async function createTables(inputTable, outputTable, productTable, existingConnection) {
   const inputTableName = escapeIdentifier(inputTable);
   const outputTableName = escapeIdentifier(outputTable);
   const productTableName = escapeIdentifier(productTable);
@@ -146,20 +96,17 @@ async function createTables(inputTable, outputTable, productTable) {
       date DATETIME DEFAULT CURRENT_TIMESTAMP
     )`;
 
-  const connection = await db.getConnection();
+  const connection = existingConnection || await db.getConnection();
   try {
-    await connection.beginTransaction();
     await connection.query(createInputTable);
     await connection.query(createOutputTable);
     await connection.query(createProductTable);
-    await connection.commit();
     console.log("Tables created successfully");
   } catch (err) {
-    await connection.rollback();
-    console.error("Table creation failed, rolling back:", err);
+    console.error("Table creation failed:", err);
     throw err;
   } finally {
-    connection.release();
+    if (!existingConnection) connection.release();
   }
 }
 
@@ -176,8 +123,8 @@ async function insertRowsInChunks(connection, tableName, columns, rows) {
   }
 }
 
-async function insertDataWithTransaction(inputTable, outputTable, productTable, businessLocation, department, username, csvData, selectedYear) {
-  const connection = await db.getConnection();
+async function insertDataWithTransaction(inputTable, outputTable, productTable, businessLocation, department, username, csvData, selectedYear, existingConnection) {
+  const connection = existingConnection || await db.getConnection();
   const carryoverDate = `${selectedYear - 1}-12-31 00:00:00`;
 
   try {
@@ -281,7 +228,7 @@ async function insertDataWithTransaction(inputTable, outputTable, productTable, 
     console.error("Transaction failed, all inserts rolled back:", err);
     throw err;
   } finally {
-    connection.release();
+    if (!existingConnection) connection.release();
   }
 }
 
@@ -295,9 +242,10 @@ router.post("/create-tables", async (req, res) => {
     });
   }
 
-  const inputTable = `${businessLocation}_${department}_input`;
-  const outputTable = `${businessLocation}_${department}_output`;
-  const productTable = `${businessLocation}_${department}_product`;
+  const { tableName } = require('../services/materialTables');
+  const inputTable = tableName(businessLocation, department, 'input');
+  const outputTable = tableName(businessLocation, department, 'output');
+  const productTable = tableName(businessLocation, department, 'product');
 
   try {
     const tableExists = await checkTableExists(inputTable);
@@ -334,9 +282,10 @@ router.post("/check-tables", async (req, res) => {
     });
   }
 
-  const inputTable = `${businessLocation}_${department}_input`;
-  const outputTable = `${businessLocation}_${department}_output`;
-  const productTable = `${businessLocation}_${department}_product`;
+  const { tableName } = require('../services/materialTables');
+  const inputTable = tableName(businessLocation, department, 'input');
+  const outputTable = tableName(businessLocation, department, 'output');
+  const productTable = tableName(businessLocation, department, 'product');
 
   try {
     const inputExists = await checkTableExists(inputTable);

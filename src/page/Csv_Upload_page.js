@@ -1,6 +1,6 @@
 import { normalizeLocation, importLocation } from '../utils/businessLocation';
 import WorkspaceLayout from "../layout/WorkspaceLayout";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Search_select from "../component/Selector/Search_select";
 import ExcelUpload from "../component/Excel/ExcelUpload";
 import { jwtDecode } from "jwt-decode";
@@ -19,6 +19,7 @@ function Csv_Upload() {
   const [username, setUsername] = useState("");
   const [uploadInfo, setUploadInfo] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
   const [uploadResetKey, setUploadResetKey] = useState(0);
 
   useEffect(() => {
@@ -31,7 +32,7 @@ function Csv_Upload() {
 
     try {
       const decodedToken = jwtDecode(token);
-      setUsername(decodedToken.full_name || "");
+      setUsername(decodedToken.full_name || decodedToken.name || "");
 
       if (decodedToken.business_location) {
         setBusinessLocation(normalizeLocation(decodedToken.business_location));
@@ -59,6 +60,7 @@ function Csv_Upload() {
   };
 
   const handleSave = async () => {
+    if (savingRef.current) return;
     if (!businessLocation || !department) {
       alert("사업소와 부서를 선택해주세요.");
       return;
@@ -79,11 +81,13 @@ function Csv_Upload() {
       return;
     }
 
+    if (!window.confirm(`${businessLocation} / ${department} / ${selectedYear}년 자재 ${csvData.length}건을 최초 등록합니다. 기존 자료의 추가 등록이나 갱신이 아닙니다. 저장하시겠습니까?`)) return;
+    savingRef.current = true;
     setIsSaving(true);
     try {
       const response = await fetch(`${process.env.REACT_APP_API_URL}/api/upload`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("authToken")}` },
         body: JSON.stringify({
           businessLocation: importLocation(businessLocation),
           department,
@@ -107,6 +111,7 @@ function Csv_Upload() {
       console.error("업로드 오류:", error);
       alert("업로드 중 오류가 발생했습니다.");
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -118,6 +123,7 @@ function Csv_Upload() {
   return (
     <WorkspaceLayout title="입고 등록" className="ws-upload-page">
           <div className="ws-upload-content">
+            <fieldset disabled={isSaving} className="contents">
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
                 <div>
@@ -187,6 +193,7 @@ function Csv_Upload() {
 
               <div className="mt-5">
                 <ExcelUpload
+                  disabled={isSaving}
                   key={uploadResetKey}
                   setCsvData={setCsvData}
                   onUploadInfo={setUploadInfo}
@@ -227,6 +234,7 @@ function Csv_Upload() {
                 {isSaving ? "저장 중..." : `${selectedYear}년 데이터 저장`}
               </button>
             </div>
+            </fieldset>
           </div>
     </WorkspaceLayout>
   );

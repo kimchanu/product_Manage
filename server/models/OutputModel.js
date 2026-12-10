@@ -1,8 +1,9 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../db/sequelize');
+const { tableName } = require('../services/materialTables');
 
 function createOutputModel(businessLocation, department) {
-    const modelName = `${businessLocation.toLowerCase()}_${department.toLowerCase()}_output`;
+    const modelName = tableName(businessLocation, department, 'output');
 
     // 이미 모델이 존재하면 재사용
     if (sequelize.models[modelName]) {

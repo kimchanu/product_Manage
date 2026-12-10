@@ -3,6 +3,7 @@ import { FiRefreshCw, FiSave, FiRotateCcw, FiDollarSign, FiCheck } from 'react-i
 import WorkspaceLayout from '../layout/WorkspaceLayout';
 import { budgetSites, budgetDepartments, budgetKey, parseAmount, budgetSnapshot, budgetEdits } from '../component/Budget/budgetModel';
 import './Budget.css';
+import { apiFetch } from '../utils/apiFetch';
 
 const format = (amount) => Number(amount).toLocaleString('ko-KR');
 const toDraft = (snapshot) => Object.fromEntries(Object.entries(snapshot).map(([key, amount]) => [key, format(amount)]));
@@ -18,6 +19,7 @@ export default function Budget() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [revision, setRevision] = useState(0);
+  const [editableSites, setEditableSites] = useState([]);
   const savingRef = useRef(false);
   const edits = useMemo(() => budgetEdits(snapshot, draft, year), [snapshot, draft, year]);
   const ready = !loading && loadedYear === year;
@@ -31,11 +33,11 @@ export default function Budget() {
     setSnapshot({}); setDraft({});
     const load = async () => {
       try {
-        const response = await fetch(`${process.env.REACT_APP_API_URL || ''}/api/budget?year=${year}`, { signal: controller.signal });
+        const response = await apiFetch(`${process.env.REACT_APP_API_URL || ''}/api/budget?year=${year}`, { signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || '예산 조회에 실패했습니다.');
         const next = budgetSnapshot(data, year);
-        if (!controller.signal.aborted) { setSnapshot(next); setDraft(toDraft(next)); setLoadedYear(year); }
+        if (!controller.signal.aborted) { setSnapshot(next); setDraft(toDraft(next)); setLoadedYear(year); setEditableSites(data.editableSites || []); }
       } catch (err) { if (!controller.signal.aborted) setError(err.message || '예산을 불러오지 못했습니다.'); }
       finally { if (!controller.signal.aborted) setLoading(false); }
     };
@@ -91,7 +93,7 @@ export default function Budget() {
       <div className="ws-scroll budget-table-wrap"><table className="budget-table"><thead><tr><th scope="col">사업소</th>{budgetDepartments.map((dept) => <th key={dept} scope="col">{dept}</th>)}<th scope="col">사업소 합계</th></tr></thead><tbody>
         {budgetSites.map((site) => <tr key={site}><th scope="row">{site}</th>{budgetDepartments.map((dept) => {
           const key = budgetKey(site, dept); const changed = changeKeys.has(key); const cellError = edits.errors[key]; const original = snapshot[key];
-          return <td key={dept} className={cellError ? 'budget-cell-invalid' : changed ? 'budget-cell-changed' : ''}><label className="budget-amount"><input type="text" inputMode="numeric" aria-label={`${site} ${dept} 예산액`} aria-invalid={Boolean(cellError)} aria-describedby={cellError ? `budget-error-${budgetSites.indexOf(site)}-${dept}` : undefined} value={draft[key] ?? ''} placeholder="미등록" disabled={saving} onChange={(event) => { setDraft((prev) => ({ ...prev, [key]: event.target.value })); setMessage(''); }} onBlur={() => { const amount = parseAmount(draft[key] ?? ''); if (amount !== null) setDraft((prev) => ({ ...prev, [key]: format(amount) })); }} /></label><span className="budget-cell-note" id={`budget-error-${budgetSites.indexOf(site)}-${dept}`}>{cellError || (changed ? original === undefined ? '신규' : `기존 ${format(original)}원` : original === undefined ? '' : '등록됨')}</span></td>;
+          return <td key={dept} className={cellError ? 'budget-cell-invalid' : changed ? 'budget-cell-changed' : ''}><label className="budget-amount"><input type="text" inputMode="numeric" aria-label={`${site} ${dept} 예산액`} aria-invalid={Boolean(cellError)} aria-describedby={cellError ? `budget-error-${budgetSites.indexOf(site)}-${dept}` : undefined} value={draft[key] ?? ''} placeholder="미등록" disabled={saving || !editableSites.includes(site)} onChange={(event) => { setDraft((prev) => ({ ...prev, [key]: event.target.value })); setMessage(''); }} onBlur={() => { const amount = parseAmount(draft[key] ?? ''); if (amount !== null) setDraft((prev) => ({ ...prev, [key]: format(amount) })); }} /></label><span className="budget-cell-note" id={`budget-error-${budgetSites.indexOf(site)}-${dept}`}>{cellError || (changed ? original === undefined ? '신규' : `기존 ${format(original)}원` : original === undefined ? '' : '등록됨')}</span></td>;
         })}<td className="budget-row-total">{budgetDepartments.some((dept) => edits.errors[budgetKey(site, dept)]) ? '-' : format(totals.find((item) => item.site === site).amount)}</td></tr>)}
       </tbody><tfoot><tr><th>부서별 합계</th>{budgetDepartments.map((dept) => <td key={dept}>{budgetSites.some((site) => edits.errors[budgetKey(site, dept)]) ? '-' : format(budgetSites.reduce((sum, site) => sum + (parseAmount(draft[budgetKey(site, dept)] ?? '') ?? 0), 0))}</td>)}<td>{invalid ? '-' : format(grandTotal)}</td></tr></tfoot></table></div>
       <div className="budget-savebar"><span>{saving ? '저장 중...' : edits.dirty ? '저장하지 않은 변경사항이 있습니다.' : '모든 변경사항이 저장되었습니다.'}</span><div><button className="ws-button" disabled={!edits.dirty || saving} onClick={() => { if (confirmDiscard()) { setDraft(toDraft(snapshot)); setError(''); setMessage(''); } }}><FiRotateCcw />변경 취소</button><button className="ws-button ws-button-primary" disabled={!edits.changes.length || invalid || saving} onClick={save}><FiSave />{saving ? '저장 중...' : `변경사항 저장${edits.changes.length ? ` (${edits.changes.length})` : ''}`}</button></div></div>

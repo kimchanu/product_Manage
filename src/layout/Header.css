@@ -4,12 +4,12 @@
 .header-top-row { display: flex; align-items: center; gap: 18px; flex: 1; min-width: 0; }
 .header-nav { flex: 1; }
 .header-category-wrap { display: flex; gap: 6px; align-items: center; }
-.header-service { display: block; font-size: 13px; font-weight: 600; color: #636d77; padding: 9px 12px; border-radius: 3px; white-space: nowrap; }
+.header-service { display: block; font-size: var(--ui-font-13, 13px); font-weight: 600; color: #636d77; padding: 9px 12px; border-radius: 3px; white-space: nowrap; }
 .header-service:hover { background: #f0f3f6; }
 .header-service.active { color: #365e8e; background: #eef3f9; }
 .header-user-actions { display: flex; gap: 14px; align-items: center; margin-left: auto; }
-.header-user-name { color: #7c8590; font-size: 12px; }
-.header-mypage-link, .header-logout-btn { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; white-space: nowrap; background: transparent; border: 0; cursor: pointer; padding: 5px 0; }
+.header-user-name { color: #7c8590; font-size: var(--ui-font-12, 12px); }
+.header-mypage-link, .header-logout-btn { display: inline-flex; gap: 5px; align-items: center; font-size: var(--ui-font-12, 12px); white-space: nowrap; background: transparent; border: 0; cursor: pointer; padding: 5px 0; }
 .header-mypage-link { color: #636d77; }
 .header-logout-btn { color: #a6534f; }
 .app-header a:focus-visible, .app-header button:focus-visible { outline: 2px solid #537fab; outline-offset: 3px; }
@@ -20,10 +20,17 @@
   .header-logo-img { width: 100px; height: 40px; }
   .header-top-row { display: contents; }
   .header-user-actions { flex-wrap: wrap; justify-content: flex-end; flex: 1; gap: 3px 12px; }
-  .header-user-name { flex-basis: 100%; text-align: right; font-size: 11px; }
-  .header-mypage-link, .header-logout-btn { font-size: 11px; }
+  .header-user-name { flex-basis: 100%; text-align: right; font-size: var(--ui-font-11, 11px); }
+  .header-mypage-link, .header-logout-btn { font-size: var(--ui-font-11, 11px); }
   .header-nav { order: 3; flex: 0 0 100%; margin-top: 5px; }
   .header-category-wrap { justify-content: space-between; gap: 4px; }
-  .header-service { font-size: 12px; padding: 7px 9px; }
+  .header-service { font-size: var(--ui-font-12, 12px); padding: 7px 9px; }
 }
 @media print { .app-header { display: none !important; } }
+@media screen {
+  .header-category-wrap { flex-wrap: wrap; }
+  .header-user-name { overflow-wrap: anywhere; }
+}
+@media screen and (min-width: 721px) and (max-width: 1280px) {
+  .header-top-row { flex-wrap: wrap; padding: 8px 0; gap: 8px 12px; }
+}

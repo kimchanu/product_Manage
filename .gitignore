@@ -8,3 +8,12 @@ node_modules/
 
 # env
 .env
+server/runtime-secrets/
+
+# Local review artifacts and temporary files
+/output/
+/outputs/
+/tmp/
+/.chart-data-*/
+.env.*
+!.env.example

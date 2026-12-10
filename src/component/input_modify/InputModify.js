@@ -1,3 +1,4 @@
+import { apiFetch } from '../../utils/apiFetch';
 import { reportLocation } from '../../utils/businessLocation';
 import React, { useState, useEffect, useCallback } from "react";
 import User_info from "../User_info";
@@ -91,7 +92,7 @@ const InputModify = () => {
     const handleSaveClick = async (index) => {
         const target = finalFilteredMaterials[index];
         try {
-            const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials/input/${target.material_id}/${target.input_id}`, {
+            const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/input/${target.material_id}/${target.input_id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -122,7 +123,7 @@ const InputModify = () => {
         const target = finalFilteredMaterials[index];
         if (!window.confirm('정말로 이 입고 기록을 삭제하시겠습니까?')) return;
         try {
-            const response = await fetch(`${process.env.REACT_APP_API_URL}/api/materials/input/${target.material_id}/${target.input_id}`, {
+            const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/input/${target.material_id}/${target.input_id}`, {
                 body: JSON.stringify({
                     business_location: reportLocation(user?.business_location, user?.apiBusinessLocation),
                     department: user?.department
@@ -180,7 +181,7 @@ const InputModify = () => {
                     business_location: reportLocation(user?.business_location, user?.apiBusinessLocation),
                     department: user?.department
                 };
-                return fetch(`${process.env.REACT_APP_API_URL}/api/materials/input/${row.material_id}/${row.input_id}`, {
+                return apiFetch(`${process.env.REACT_APP_API_URL}/api/materials/input/${row.material_id}/${row.input_id}`, {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(requestData)
