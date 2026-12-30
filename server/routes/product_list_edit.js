@@ -14,11 +14,11 @@ router.put("/bulk-update", async (req, res) => {
         return res.status(400).json({ error: "필드, 값, 선택 행, 사업소, 부서를 모두 입력하세요." });
     }
     try {
-        for (const material_id of selectedRows) {
-            await updateMaterialField(material_id, field, value, businessLocation, department);
-        }
+        if (selectedRows.some(id => typeof id !== "string" || !id.trim())) return res.status(400).json({ error: "자재 ID를 확인해 주세요." });
+        await updateMaterialField(selectedRows, field, value, businessLocation, department);
         res.json({ success: true });
     } catch (error) {
+        if (error.status === 403 || error.status === 409) return res.status(error.status).json({ error: error.message });
         console.error("일괄 수정 오류:", error);
         res.status(500).json({ error: "일괄 수정 중 오류 발생" });
     }

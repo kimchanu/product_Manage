@@ -29,7 +29,7 @@ function Product_list() {
     category: "",
     sub_category: "",
     currentStock: "",
-    stockQuantity: "oneOrMore",
+    stockQuantity: "",
     latest_input_date: ""
   });
   const [showFilter, setShowFilter] = useState({
@@ -114,7 +114,7 @@ function Product_list() {
 
           const result = await response.json();
 
-          if (!Array.isArray(result)) {
+          if (!response.ok || !Array.isArray(result)) {
             throw new Error("자재 데이터가 올바른 형식이 아닙니다.");
           }
 
@@ -325,7 +325,11 @@ function Product_list() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ field, value, selectedRows, businessLocation: requestLocation.current, department })
       });
-      if (!res.ok) throw new Error("저장 실패");
+      if (!res.ok) {
+        const failure = await res.json().catch(() => ({}));
+        setSaveError(failure.error || failure.message || "저장에 실패했습니다.");
+        return;
+      }
       setSaveSuccess("일괄 수정이 저장되었습니다.");
       setModalOpen(false);
       setSelectedRows([]);
@@ -336,7 +340,11 @@ function Product_list() {
         body: JSON.stringify({ businessLocation: requestLocation.current, department })
       });
       const refreshedData = await refreshed.json();
-      setMaterials(Array.isArray(refreshedData) ? refreshedData : []);
+      if (!refreshed.ok || !Array.isArray(refreshedData)) {
+        setErrorMessage("저장 후 자재 조회에 실패했습니다. 새로고침해 주세요.");
+        return;
+      }
+      setMaterials(refreshedData);
     } catch (e) {
       setSaveError("저장 중 오류가 발생했습니다.");
     } finally {

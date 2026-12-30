@@ -7,7 +7,7 @@ function harness({ existing = [], occupied = [], acquired = 1, failInsert = fals
   const calls = []; const periods = [];
   const connection = { query: async (sql, args) => { calls.push([sql, args]);
     if (sql.includes('GET_LOCK')) return [[{ acquired }]];
-    if (sql.includes('information_schema')) return [[{ count: existing.includes(args[0]) ? 1 : 0 }]];
+    if (sql.includes('information_schema')) return [existing.map(table_name => ({ table_name }))];
     if (sql.startsWith('SELECT 1')) return [occupied.some(name => sql.includes('`' + name + '`')) ? [{ present: 1 }] : []];
     return [[]]; }, release: () => calls.push(['release']), destroy: () => calls.push(['destroy']) };
   const deps = { db: { getConnection: async () => { calls.push(['connect']); return connection; } },
@@ -29,14 +29,21 @@ test('validates period, shape, name and DB text length', () => {
     const body = payload(); change(body); assert.throws(() => validateUpload(body));
   }
 });
-test('empty leftover tables can retry on the same locked connection', async () => {
+test('existing empty tables are blocked rather than reused', async () => {
   const h = harness({ existing: ['GK_ITS_input', 'GK_ITS_output', 'GK_ITS_product'] });
-  await h.run(payload()); assert.equal(h.response.code, 200);
-  assert.equal(h.calls.find(([name]) => name === 'create')[1].at(-1), h.connection);
-  assert.equal(h.calls.find(([name]) => name === 'insert')[1].at(-1), h.connection);
-  assert.equal(h.calls.filter(([name]) => name.includes('RELEASE_LOCK')).length, 1);
+  await h.run(payload()); assert.equal(h.response.code, 409);
+  assert.ok(!h.calls.some(([name]) => name === 'create' || name === 'insert'));
   assert.equal(h.calls.at(-1)[0], 'release');
 });
+test('new registrations use full office names and the same locked connection', async () => {
+  const h = harness(); const body = payload(); body.businessLocation = 'CM';
+  await h.run(body); assert.equal(h.response.code, 200);
+  assert.deepEqual(h.calls.find(([name]) => name === 'create')[1].slice(0,3), ['천마사업소_ITS_input', '천마사업소_ITS_output', '천마사업소_ITS_product']);
+  assert.equal(h.calls.find(([name]) => name === 'create')[1].at(-1), h.connection);
+  assert.equal(h.calls.find(([name]) => name === 'insert')[1][3], '천마사업소');
+  assert.equal(h.calls.find(([name]) => name === 'insert')[1].at(-1), h.connection);
+});
+
 test('any populated table prevents overwriting even if the input table is missing', async () => {
   for (const table of ['GK_ITS_input', 'GK_ITS_product', 'GK_ITS_output']) {
     const h = harness({ existing: [table], occupied: [table] }); await h.run(payload());
@@ -60,7 +67,7 @@ test('checks active monthly periods as well as carryover before writing', async 
   const locked = harness({ lockPeriod: '2026-02-01' }); await locked.run(body); assert.equal(locked.response.code, 500); assert.equal(locked.calls.length, 0);
 });
 
-test('real upload router rolls back inserts, then retries leftover empty tables without DDL transaction claims', async () => {
+test('real upload router rolls back failed inserts and refuses reuse of leftover tables', async () => {
   const fs = require('node:fs');
   const vm = require('node:vm');
   const path = require('node:path');
@@ -72,7 +79,7 @@ test('real upload router rolls back inserts, then retries leftover empty tables 
     query: async (sql, args) => {
       calls.push(sql);
       if (sql.includes('GET_LOCK')) return [[{ acquired: 1 }]];
-      if (sql.includes('information_schema')) return [[{ count: tables.has(args[0]) ? 1 : 0 }]];
+      if (sql.includes('information_schema')) return [[...tables].map(table_name => ({table_name}))];
       if (sql.startsWith('SELECT 1')) return [[]];
       if (sql.includes('CREATE TABLE')) tables.add(sql.match(/`([^`]+)`/)[1]);
       if (sql.startsWith('INSERT')) { pending.push(args[0]); if (fail && sql.includes('_output')) throw new Error('mock write failure'); }
@@ -92,7 +99,7 @@ test('real upload router rolls back inserts, then retries leftover empty tables 
   assert.equal(calls.filter(value => value === 'begin').length, 1);
   assert.ok(calls.indexOf('begin') > calls.findLastIndex(value => value.includes('CREATE TABLE')));
   fail = false;
-  await handler({ body }, res); assert.equal(res.code, 200); assert.equal(committed.length, 3);
-  assert.equal(committed[1].find(row => row[4] === 3)[5], '2026-02-28 00:00:00');
+  await handler({ body }, res); assert.equal(res.code, 409); assert.equal(committed.length, 0);
+  assert.equal(calls.filter(value => value.includes('CREATE TABLE')).length, 3);
   assert.equal(calls.filter(value => value === 'rollback').length, 1);
 });

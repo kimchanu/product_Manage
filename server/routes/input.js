@@ -17,7 +17,12 @@ router.post('/', async (req, res) => {
     if (!Array.isArray(materials) || !materials.length || materials.length > 1000 || !comment) throw error('입고 자재와 내용을 확인해 주세요.');
     await withInventoryTransaction(business_location, department, materials.map(row => row.material_id), async context => {
       await period(business_location, department, date, '등록');
-      for (const row of materials) await context.Input.create({ material_id: row.material_id, quantity: quantity(row.inputQty), date, comment, department, business_location, user_id }, { transaction: context.transaction });
+      for (const row of materials) {
+        const price = context.purchasePrices.get(row.material_id);
+        if (!Number.isSafeInteger(price) || price < 0) throw error("자재 단가를 확인해 주세요.", 409);
+        await context.Input.create({ material_id: row.material_id, quantity: quantity(row.inputQty),
+          date, comment, department, business_location, user_id }, { transaction: context.transaction });
+      }
     });
     res.json({ message: '입고가 성공적으로 저장되었습니다.' });
   } catch (err) { respondError(res, err); }
@@ -35,10 +40,11 @@ async function changeInput(req, remove) {
     const existing = await Model.findOne({ where, transaction: context.transaction });
     if (!existing) throw error('해당 사업소·부서의 입고 내역을 찾을 수 없습니다.', 404);
     await period(business_location, department, existing.date, remove ? '삭제' : '수정');
-    if (remove) await Model.destroy({ where, transaction: context.transaction });
+    if (groupware) throw error("그룹웨어 입고 내역은 수정하거나 삭제할 수 없습니다.", 403);
+    if (remove) await context.Input.destroy({ where, transaction: context.transaction });
     else {
       await period(business_location, department, date, '수정');
-      await Model.update({ date, quantity: amount, user_id, comment: comment || null }, { where, transaction: context.transaction });
+      await context.Input.update({ date, quantity: amount, user_id, comment: comment || null }, { where, transaction: context.transaction });
     }
     const firstOutput = await context.Output.min('date', { where: { material_id }, transaction: context.transaction });
     if (firstOutput) {
@@ -84,32 +90,14 @@ router.post("/manual", authMiddleware, async (req, res) => {
     // 기본값 설정
     const { department = "ITS", business_location, date } = req.body;
 
-    // 사업소명을 코드로 변환 (요청에서 받은 사업소가 있으면 사용, 없으면 JWT에서 가져옴)
-    let business_location_code = "";
-    if (business_location) {
-        business_location_code = business_location; // 이미 코드로 전달됨
-    } else {
-        // JWT에서 사업소명을 코드로 변환
-        switch (user.business_location) {
-            case "GK사업소":
-                business_location_code = "GK";
-                break;
-            case "천마사업소":
-                business_location_code = "CM";
-                break;
-            case "을숙도사업소":
-                business_location_code = "ES";
-                break;
-            default:
-                business_location_code = user.business_location;
-        }
-    }
+    // New row values use the full office name; table resolution still accepts legacy codes.
+    const businessLocationName = require('../services/businessLocation').locationName(business_location || user.business_location);
 
     const defaultValues = {
         comment: "수동 입력",
         date: date || new Date().toISOString().split('T')[0], // 요청에서 받은 날짜 사용, 없으면 오늘 날짜
         department: department,
-        business_location: business_location_code,
+        business_location: businessLocationName,
         user_id: user.full_name
     };
 
@@ -158,13 +146,12 @@ router.post("/manual", authMiddleware, async (req, res) => {
             let retryCount = 0;
             const maxRetries = 3;
 
-            // 단가 파싱 (쉼표 제거)
-            const parseFormattedNumber = (value) => {
-                if (!value) return 0;
-                const numStr = value.toString().replace(/,/g, '');
-                return parseFloat(numStr) || 0;
-            };
-            const parsedPrice = parseFormattedNumber(단가);
+            const rawPrice = String(단가 ?? "").trim();
+            const parsedPrice = Number(rawPrice.replace(/,/g, ""));
+            if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(rawPrice) || !Number.isSafeInteger(parsedPrice) || parsedPrice > 2147483647) {
+                await transaction.rollback();
+                return res.status(400).json({ success: false, message: "입고 단가를 확인해 주세요." });
+            }
 
             while (retryCount < maxRetries) {
                 try {
@@ -291,130 +278,9 @@ router.post("/manual", authMiddleware, async (req, res) => {
     }
 });
 
-
-
-// api_main_product 저장 API
-router.post("/manual/api-main", authMiddleware, async (req, res) => {
-    const { items, type } = req.body;
-
-    if (!Array.isArray(items) || items.length === 0) {
-        return res.status(400).json({
-            success: false,
-            message: "저장할 자재 목록이 비어있습니다."
-        });
-    }
-
-    // JWT 토큰에서 사용자 정보 가져오기
-    const user = req.user;
-
-    // 기본값 설정
-    const { department = "ITS", business_location, date } = req.body;
-
-    // 사업소 코드를 이름으로 매핑
-    const businessLocationMap = require('../services/businessLocation').names;
-
-    // 요청받은 business_location이 코드라면 이름으로 변환 (없으면 그대로 사용)
-    const businessLocationName = businessLocationMap[business_location] || business_location ||
-        (businessLocationMap[user.business_location] || user.business_location);
-
-    const defaultValues = {
-        comment: "수동 입력 API 저장",
-        date: date || new Date().toISOString().split('T')[0],
-        department: department,
-        business_location: businessLocationName,
-        user_id: user.full_name
-    };
-
-    let transaction;
-    // ApiMainProduct 모델 가져오기 (material.js에서 export 필요)
-    const { ApiMainProduct } = require("../models/material");
-
-    try {
-        await assertPeriodUnlocked({
-            businessLocation: businessLocationName,
-            department: defaultValues.department,
-            date: defaultValues.date,
-            actionLabel: "등록",
-        });
-
-        transaction = await sequelize.transaction();
-        const savedItems = [];
-
-        for (const item of items) {
-            const { 자재코드, 품명, 규격, 단가, 입고수량, 대분류, 중분류, 소분류 } = item;
-
-            if (!자재코드 || !입고수량) {
-                console.warn("필수 정보가 누락된 항목:", item);
-                continue;
-            }
-
-            // 자재코드 생성 로직: 사업소명-부서명-자재코드
-            const constructedMaterialCode = `${defaultValues.business_location}-${defaultValues.department}-${자재코드}`;
-            const materialId = uuidv4();
-
-            // 단가, 수량 파싱
-            const parseFormattedNumber = (value) => {
-                if (!value) return 0;
-                const numStr = value.toString().replace(/,/g, '');
-                return parseFloat(numStr) || 0;
-            };
-            const parsedPrice = parseFormattedNumber(단가);
-            const parsedQuantity = parseFormattedNumber(입고수량);
-
-            await ApiMainProduct.create({
-                material_id: materialId,
-                material_code: constructedMaterialCode, // 조합된 자재코드
-                name: 품명 || null,
-                specification: 규격 || null,
-                price: parsedPrice,
-                quantity: parsedQuantity, // 초기 재고/입고 수량
-
-                // 분류 정보 저장
-                big_category: 대분류 || null,
-                category: 중분류 || null,
-                sub_category: 소분류 || null,
-
-                // 공통 필드
-                business_location: defaultValues.business_location, // "GK사업소" 등 전체 이름
-                department: defaultValues.department,
-                user_id: defaultValues.user_id,
-                date: defaultValues.date,
-                comment: defaultValues.comment,
-
-                // 기타 필드 (기본값 null)
-                location: null,
-                big_category: null,
-                category: null,
-                sub_category: null,
-                manufacturer: null,
-                supplier: null,
-                unit: null
-            }, { transaction });
-
-            savedItems.push({
-                material_code: constructedMaterialCode,
-                name: 품명,
-                quantity: parsedQuantity
-            });
-        }
-
-        await transaction.commit();
-
-        return res.status(200).json({
-            success: true,
-            message: `api_main_product에 ${savedItems.length}개의 항목이 저장되었습니다.`
-        });
-
-    } catch (error) {
-        console.error("api_main_product 저장 실패:", error);
-        if (transaction) await transaction.rollback();
-
-        return res.status(500).json({
-            success: false,
-            message: "api_main_product 저장 중 오류가 발생했습니다.",
-            error: error.message
-        });
-    }
+// 이전 화면에서 보낸 요청도 연동 테이블에 기록하지 않는다.
+router.post("/manual/api-main", authMiddleware, (req, res) => {
+    res.status(410).json({ success: false, message: "수동 입고의 API 저장 기능이 종료되었습니다. 화면을 새로고침해 주세요." });
 });
 
 module.exports = router;

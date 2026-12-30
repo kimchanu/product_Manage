@@ -19,7 +19,6 @@ function InputManualPage() {
     startEdit,
     cancelEdit,
     saveAllData,
-    saveToApiMainProduct,
     clearData
   } = useManualInputData();
 
@@ -81,7 +80,6 @@ function InputManualPage() {
               data={data}
               onDataChange={updateData}
               onSaveAll={saveAllData}
-              onSaveToApiMain={saveToApiMainProduct}
               onClear={clearData}
               isLoading={isLoading}
               user={user}

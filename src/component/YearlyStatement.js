@@ -1,3 +1,4 @@
+import useReportBudget from './Budget/useReportBudget';
 import { apiFetch } from '../utils/apiFetch';
 import { reportLocation, normalizeLocation } from '../utils/businessLocation';
 import React, { useEffect, useState } from "react";
@@ -98,64 +99,19 @@ const YearlyStatement = () => {
     const [user, setUser] = useState(null);
     const [stats, setStats] = useState({});
     const [categories, setCategories] = useState([]);
-    const [budgetData, setBudgetData] = useState(null);
-    const [departmentBudgets, setDepartmentBudgets] = useState({}); // 부서별 예산
     const [departmentStats, setDepartmentStats] = useState({}); // 부서별 집행 실적
     const [reportType, setReportType] = useState(searchParams.get("type") || "partYearly");
 
-    useEffect(() => {
-        const fetchBudget = async () => {
-            if (!user) return;
-
-            try {
-                const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${year}`);
-                if (!response.ok) throw new Error("예산 조회 실패");
-                const data = await response.json();
-                console.log(data);
-
-                const userLocation = normalizeLocation(user.business_location);
-
-                if (reportType === "allPartYearly") {
-                    // 전파트 연간보고서: ITS, 기전, 시설 예산 합산 및 개별 저장
-                    const departments = ["ITS", "기전", "시설"];
-                    let totalBudget = 0;
-                    const budgets = {};
-
-                    departments.forEach(dept => {
-                        const deptBudget = data.budget?.find(item => {
-                            const budgetLocation = normalizeLocation(item.site);
-                            return userLocation === budgetLocation && item.department === dept;
-                        });
-                        budgets[dept] = deptBudget?.amount || 0;
-                        totalBudget += (deptBudget?.amount || 0);
-                    });
-
-                    setDepartmentBudgets(budgets);
-                    setBudgetData({ amount: totalBudget });
-                } else {
-                    const departmentBudget = data.budget?.find(
-                        item => {
-                            const budgetLocation = normalizeLocation(item.site);
-                            return userLocation === budgetLocation && item.department === user.department;
-                        }
-                    );
-
-                    console.log("사용자 정보:", { business_location: user.business_location, department: user.department });
-                    console.log("정규화된 위치:", normalizeLocation(user.business_location));
-                    console.log("매칭된 예산:", departmentBudget);
-
-                    setBudgetData(departmentBudget || { amount: 0 });
-                }
-            } catch (err) {
-                console.error("예산 조회 오류:", err);
-                setBudgetData({ amount: 0 });
-            }
-        };
-
-        fetchBudget();
-    }, [user, year, reportType]);
+    const budgetData = useReportBudget(user?.business_location, year, reportType === "allPartYearly" ? null : user?.department);
+    const departmentBudgets = budgetData.budgets;
+    const [reportStatus, setReportStatus] = useState("loading");
+    const [revision, setRevision] = useState(0);
+    const reportError = budgetData.error ? "예산 조회 실패" : reportStatus === "error" ? "수불 내역 조회 실패" : "";
+    const ready = !reportError && !budgetData.loading && reportStatus === "ready";
 
     useEffect(() => {
+        let active = true;
+        setReportStatus("loading");
         const fetchStatistics = async () => {
             if (!user) return;
 
@@ -195,7 +151,7 @@ const YearlyStatement = () => {
                     });
 
                     if (!response.ok) throw new Error(`통계 데이터를 가져오지 못했습니다 (${dept})`);
-                    return response.json();
+                    return await response.json();
                 } catch (err) {
                     console.error(err);
                     return null;
@@ -203,6 +159,9 @@ const YearlyStatement = () => {
             });
 
             const results = await Promise.all(fetchPromises);
+            if (!active) return;
+            if (results.some(data => !["input", "output", "remaining"].every(field => Number.isFinite(data?.yearlyTotals?.["합 계"]?.[field])) ||
+                !Array.from({ length: 12 }, (_, i) => data?.monthlyData?.[i + 1]?.["합 계"]).every(row => Number.isFinite(row?.input) && Number.isFinite(row?.output) && Number.isFinite(row?.remaining)))) throw new Error("연간 조회 실패");
 
             if (reportType === "allPartYearly") {
                 // 데이터 합산
@@ -216,52 +175,16 @@ const YearlyStatement = () => {
                 }
 
                 results.forEach((data, index) => {
-                    const deptName = departmentsToFetch[index];
-                    let deptYearlyInput = 0;
-                    let deptYearlyOutput = 0;
-
-                    // monthlyData 합산
-                    if (data && data.monthlyData) {
-                        Object.entries(data.monthlyData).forEach(([month, catData]) => {
-                            // catData는 { "TCS": {...}, "합 계": {...} } 형태
-                            // 여기서 "합 계" 값을 가져와서 누적하면 됨 (각 파트의 합계가 그 파트의 전체니까)
-                            if (catData["합 계"]) {
-                                /* 
-                                 기존 로직 주의:
-                                 renderYearlyTables 함수는 categories를 순회하며 "합 계"가 아닌 것들을 더해서 totalInput을 계산함.
-                                 그래서 우리는 "전체"라는 키에 각 파트의 "합 계" 값을 누적해줘야 함.
-                                */
-                                const src = catData["합 계"];
-                                const target = aggregatedMonthlyData[month]["전체"];
-
-                                target.input += (src.input || 0);
-                                target.output += (src.output || 0);
-                                // remaining은 단순 합산하면 안됨 (재고니까). 
-                                // 하지만 전년도 이월 재고 + 누적 입고 - 누적 출고 로직이 renderYearlyTables에 있으므로
-                                // 여기서는 input, output만 정확하면 되고,
-                                // 다만 '1월의 전년도 말 재고' 계산을 위해 remaining도 첫달은 필요할 수 있음.
-                                target.remaining += (src.remaining || 0);
-                            }
-                        });
+                    for (let month = 1; month <= 12; month++) {
+                        const source = data.monthlyData[month]["합 계"];
+                        const target = aggregatedMonthlyData[month]["전체"];
+                        for (const field of ["input", "output", "remaining"]) target[field] += source[field];
                     }
-
-                    // yearlyTotals 합산
-                    if (data && data.yearlyTotals && data.yearlyTotals["합 계"]) {
-                        const src = data.yearlyTotals["합 계"];
-                        aggregatedYearlyTotals["합 계"].input += (src.input || 0);
-                        aggregatedYearlyTotals["합 계"].output += (src.output || 0);
-
-                        deptYearlyInput = src.input || 0;
-                        deptYearlyOutput = src.output || 0;
-                    }
-
-                    // 부서별 집행 데이터 저장
-                    deptStats[deptName] = {
-                        input: deptYearlyInput,
-                        output: deptYearlyOutput
-                    };
+                    const totals = data.yearlyTotals["합 계"];
+                    for (const field of ["input", "output", "remaining"]) aggregatedYearlyTotals["합 계"][field] += totals[field];
+                    deptStats[departmentsToFetch[index]] = totals;
                 });
-
+                aggregatedYearlyTotals["전체"] = aggregatedYearlyTotals["합 계"];
                 setDepartmentStats(deptStats);
 
                 setStats({
@@ -281,89 +204,22 @@ const YearlyStatement = () => {
             }
         };
 
-        fetchStatistics();
-    }, [user, year, reportType]);
+        fetchStatistics().then(() => { if (active) setReportStatus("ready"); })
+            .catch(() => { if (active) setReportStatus("error"); });
+        return () => { active = false; };
+    }, [revision, user, year, reportType]);
 
     // 실제 API 데이터 사용
     const monthlyData = stats.monthlyData || {};
 
     const renderYearlyTables = () => {
-        // Statement와 동일한 방식으로 누적 재고 계산
-        // 전년도 말일까지의 재고를 시작점으로 사용
-        let cumulativeStock = 0;
-
-        // 전년도 말일까지의 재고 계산 (API에서 이미 계산된 remaining 값 사용)
-        if (stats.yearlyTotals) {
-            // reportType이 "allPartYearly"일 경우 categories는 ["전체", "합 계"]가 됨
-            // 이 경우 "전체" 카테고리를 사용
-            const categoryToUse = reportType === "allPartYearly" ? "전체" : categories.find(cat => cat !== "합 계");
-
-            if (categoryToUse) {
-                // 첫 번째 월(1월)의 remaining 값을 시작점으로 사용
-                const firstMonthData = monthlyData[1]?.[categoryToUse] || { input: 0, output: 0, remaining: 0 };
-                // 1월의 remaining에서 1월의 입고를 빼면 전년도 말일까지의 재고
-                const prevYearStock = firstMonthData.remaining - firstMonthData.input;
-                cumulativeStock += prevYearStock;
-            }
-        }
-
-        // 1~6월 데이터 (전체 카테고리 합계)
-        const firstHalfData = [];
-        for (let month = 1; month <= 6; month++) {
-            let totalInput = 0;
-            let totalOutput = 0;
-
-            // 모든 카테고리의 해당 월 데이터 합계
-            // reportType이 "allPartYearly"일 경우 categories는 ["전체", "합 계"]가 됨
-            // 이 경우 "전체" 카테고리를 사용
-            const categoryKeys = reportType === "allPartYearly" ? ["전체"] : categories.filter(cat => cat !== "합 계");
-
-            categoryKeys.forEach(cat => {
-                const monthData = monthlyData[month]?.[cat] || { input: 0, output: 0, remaining: 0 };
-                totalInput += monthData.input;
-                totalOutput += monthData.output;
-            });
-
-            // 누적 재고 계산: 이전 재고 + 입고 - 출고
-            cumulativeStock = cumulativeStock + totalInput - totalOutput;
-
-            console.log(`${month}월 - 입고: ${totalInput}, 출고: ${totalOutput}, 누적재고: ${cumulativeStock}`);
-
-            firstHalfData.push({
-                month,
-                input: totalInput,
-                output: totalOutput,
-                stock: cumulativeStock  // 누적 재고
-            });
-        }
-
-        // 7~12월 데이터 (전체 카테고리 합계)
-        const secondHalfData = [];
-        for (let month = 7; month <= 12; month++) {
-            let totalInput = 0;
-            let totalOutput = 0;
-
-            // 모든 카테고리의 해당 월 데이터 합계
-            const categoryKeys = reportType === "allPartYearly" ? ["전체"] : categories.filter(cat => cat !== "합 계");
-
-            categoryKeys.forEach(cat => {
-                const monthData = monthlyData[month]?.[cat] || { input: 0, output: 0, remaining: 0 };
-                totalInput += monthData.input;
-                totalOutput += monthData.output;
-            });
-
-            // 누적 재고 계산: 이전 재고 + 입고 - 출고
-            cumulativeStock = cumulativeStock + totalInput - totalOutput;
-
-            console.log(`${month}월 - 입고: ${totalInput}, 출고: ${totalOutput}, 누적재고: ${cumulativeStock}`);
-
-            secondHalfData.push({
-                month,
-                input: totalInput,
-                output: totalOutput,
-                stock: cumulativeStock  // 누적 재고
-            });
-        }
+        const months = Array.from({ length: 12 }, (_, index) => {
+            const month = index + 1;
+            const row = monthlyData[month]["합 계"] ?? monthlyData[month]["전체"];
+            return { month, input: row.input, output: row.output, stock: row.remaining };
+        });
+        const firstHalfData = months.slice(0, 6);
+        const secondHalfData = months.slice(6);
 
         // 총합계 계산
         const totalInput = firstHalfData.reduce((sum, data) => sum + data.input, 0) +
@@ -373,9 +229,6 @@ const YearlyStatement = () => {
         // 총합계 재고는 12월 말일의 누적 재고값 사용
         const totalStock = secondHalfData.length > 0 ? secondHalfData[secondHalfData.length - 1].stock : 0;
 
-        // 전역 변수로 설정하여 다른 곳에서 사용할 수 있도록 함
-        window.yearlyTotalOutput = totalOutput;
-        window.yearlyTotalInput = totalInput;
 
         return (
             <div className="mb-8 print-root yearly-landscape">
@@ -484,19 +337,20 @@ const YearlyStatement = () => {
                             onYearChange={setYear}
                             onMonthChange={setMonth}
                         />
-                        <ExcelYearlyStatementReport
+                        {ready && <ExcelYearlyStatementReport
                             stats={stats}
                             categories={categories}
                             year={year}
                             month={month}
                             user={user}
-                            budgetAmount={budgetData?.amount || 0}
+                            budgetAmount={budgetData.amount}
                             currentMonthAmount={stats.yearlyTotals?.["합 계"]?.input || 0}
                             yearTotalInputAmount={stats.yearlyTotals?.["합 계"]?.input || 0}
-                            remainingAmount={(budgetData?.amount || 0) - (stats.yearlyTotals?.["합 계"]?.output || 0)}
+                            remainingAmount={budgetData.amount == null ? "—" : budgetData.amount - stats.yearlyTotals["합 계"].input}
                             reportType={reportType}
-                        />
+                        />}
                         <button
+                            disabled={!ready}
                             onClick={() => {
                                 const style = document.createElement("style");
                                 style.id = "landscape-print-style";
@@ -521,6 +375,8 @@ const YearlyStatement = () => {
                 </div>
             </div>
 
+            {reportError ? <div role="alert" className="p-4 text-red-700">{reportError} · 보고서 집계를 중단했습니다. <button className="underline" onClick={() => budgetData.error ? window.location.reload() : setRevision(n => n + 1)}>다시 시도</button></div>
+                : !ready ? <p role="status">조회 중…</p> : <>
             <div className="print-fit">
                 <div className="print-sheet mx-auto">
                     {/* 1. 인쇄용 헤더 (화면에서는 숨김, 인쇄 시에만 한 줄 배치) */}
@@ -628,7 +484,7 @@ const YearlyStatement = () => {
                             {reportType === "allPartYearly" ? (
                                 <>
                                     {["ITS", "시설", "기전"].map(dept => {
-                                        const budget = departmentBudgets[dept] || 0;
+                                        const budget = departmentBudgets[dept];
                                         const yearlyInput = departmentStats[dept]?.input || 0;
                                         const remaining = budget - yearlyInput;
                                         const rate = budget > 0 ? ((yearlyInput / budget) * 100).toFixed(1) : 0;
@@ -636,10 +492,10 @@ const YearlyStatement = () => {
                                         return (
                                             <tr key={dept}>
                                                 <td className="border border-black h-12" colSpan={3}>{dept}</td>
-                                                <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budget.toLocaleString()}</td>
+                                                <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budget?.toLocaleString() ?? "미등록"}</td>
                                                 <td className="border border-black text-right pr-4 h-12" colSpan={8}>{yearlyInput.toLocaleString()}</td>
-                                                <td className="border border-black text-right pr-4 h-12" colSpan={9}>{remaining.toLocaleString()}</td>
-                                                <td className="border border-black h-12" colSpan={5}>{rate}%</td>
+                                                <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budget == null ? "—" : remaining.toLocaleString()}</td>
+                                                <td className="border border-black h-12" colSpan={5}>{budget > 0 ? rate + "%" : "—"}</td>
                                                 <td className="border border-black h-12" colSpan={4}>&nbsp;</td>
                                             </tr>
                                         )
@@ -647,15 +503,15 @@ const YearlyStatement = () => {
                                     {/* 합계 행 */}
                                     <tr className="bg-blue-100 font-bold">
                                         <td className="border border-black h-12" colSpan={3}>{businessName}</td>
-                                        <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budgetData?.amount?.toLocaleString() || 0}</td>
-                                        <td className="border border-black text-right pr-4 h-12" colSpan={8}>{(window.yearlyTotalInput || 0).toLocaleString()}</td>
+                                        <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budgetData.amount?.toLocaleString() ?? "미등록"}</td>
+                                        <td className="border border-black text-right pr-4 h-12" colSpan={8}>{stats.yearlyTotals["합 계"].input.toLocaleString()}</td>
                                         <td className="border border-black text-right pr-4 h-12" colSpan={9}>
-                                            {((budgetData?.amount || 0) - (window.yearlyTotalInput || 0)).toLocaleString()}
+                                            {budgetData.amount == null ? "—" : (budgetData.amount - stats.yearlyTotals["합 계"].input).toLocaleString()}
                                         </td>
                                         <td className="border border-black h-12" colSpan={5}>
                                             {budgetData?.amount ?
-                                                `${(((window.yearlyTotalInput || 0) / budgetData.amount) * 100).toFixed(1)}%` :
-                                                '0%'
+                                                `${((stats.yearlyTotals["합 계"].input / budgetData.amount) * 100).toFixed(1)}%` :
+                                                '—'
                                             }
                                         </td>
                                         <td className="border border-black h-12" colSpan={4}>&nbsp;</td>
@@ -666,14 +522,14 @@ const YearlyStatement = () => {
                                     <td className="border border-black h-12" colSpan={3}>
                                         {user?.department}
                                     </td>
-                                    <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budgetData?.amount?.toLocaleString() || 0}</td>
-                                    <td className="border border-black text-right pr-4 h-12" colSpan={8}>{(window.yearlyTotalInput || 0).toLocaleString()}</td>
+                                    <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budgetData.amount?.toLocaleString() ?? "미등록"}</td>
+                                    <td className="border border-black text-right pr-4 h-12" colSpan={8}>{stats.yearlyTotals["합 계"].input.toLocaleString()}</td>
 
-                                    <td className="border border-black text-right pr-4 h-12" colSpan={9}>{((budgetData?.amount || 0) - (window.yearlyTotalInput || 0)).toLocaleString()}</td>
+                                    <td className="border border-black text-right pr-4 h-12" colSpan={9}>{budgetData.amount == null ? "—" : (budgetData.amount - stats.yearlyTotals["합 계"].input).toLocaleString()}</td>
                                     <td className="border border-black h-12" colSpan={5}>
                                         {budgetData?.amount ?
-                                            `${(((window.yearlyTotalInput || 0) / budgetData.amount) * 100).toFixed(1)}%` :
-                                            '0%'
+                                            `${((stats.yearlyTotals["합 계"].input / budgetData.amount) * 100).toFixed(1)}%` :
+                                            '—'
                                         }
                                     </td>
                                     <td className="border border-black h-12" colSpan={4}>&nbsp;</td>
@@ -683,6 +539,7 @@ const YearlyStatement = () => {
                     </table>
                 </div>
             </div>
+            </>}
         </div>
     );
 };

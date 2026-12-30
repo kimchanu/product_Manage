@@ -22,6 +22,11 @@ export function budgetSnapshot(data, year) {
   });
   return snapshot;
 }
+export function validatedBudgetRows(data, year) {
+  if (data?.year != null && Number(data.year) !== Number(year)) throw new Error('예산 연도 불일치');
+  const snapshot = budgetSnapshot(data, Number(year));
+  return data.budget.map(row => ({ ...row, amount: snapshot[budgetKey(normalizeBudgetSite(row.site), row.department)] }));
+}
 export function budgetEdits(snapshot, draft, year) {
   const changes = [], errors = {};
   budgetSites.forEach((site) => budgetDepartments.forEach((department) => {

@@ -42,35 +42,26 @@ router.post("/", async (req, res) => {
         let prevYearInputs = [];
         let prevYearOutputs = [];
 
-        try {
-            [prevYearInputs, prevYearOutputs] = await Promise.all([
-                Input.findAll({
-                    where: { date: { [Op.lte]: prevYearEndDate } },
-                    attributes: ["material_id", "quantity"],
-                    include: [{
-                        model: Product,
-                        as: "product",
-                        attributes: ["material_id", "price", "big_category"],
-                    }],
-                }),
-                Output.findAll({
-                    where: { date: { [Op.lte]: prevYearEndDate } },
-                    attributes: ["material_id", "quantity"],
-                    include: [{
-                        model: Product,
-                        as: "product",
-                        attributes: ["material_id", "price", "big_category"],
-                    }],
-                }),
-            ]);
-        } catch (error) {
-            if (error.original && error.original.code === 'ER_NO_SUCH_TABLE') {
-                console.warn(`⚠️ 테이블이 존재하지 않음 (${department}), Local 전년도 데이터 없이 진행`);
-                // 빈 배열 유지
-            } else {
-                throw error;
-            }
-        }
+        [prevYearInputs, prevYearOutputs] = await Promise.all([
+            Input.findAll({
+                where: { date: { [Op.lte]: prevYearEndDate } },
+                attributes: ["material_id", "quantity"],
+                include: [{
+                    model: Product,
+                    as: "product",
+                    attributes: ["material_id", "price", "big_category"],
+                }],
+            }),
+            Output.findAll({
+                where: { date: { [Op.lte]: prevYearEndDate } },
+                attributes: ["material_id", "quantity"],
+                include: [{
+                    model: Product,
+                    as: "product",
+                    attributes: ["material_id", "price", "big_category"],
+                }],
+            }),
+        ]);
 
         // 전년도 말일까지의 재고 계산을 위한 stockMap
         const stockMap = {};
@@ -79,13 +70,14 @@ router.post("/", async (req, res) => {
         const processPrevYear = (records, type) => {
             records.forEach(item => {
                 const product = item.product;
+                if (!product && type === "input") throw new Error("입고 자재 연결을 확인해 주세요.");
                 if (!product) return;
 
                 const materialId = product.material_id;
                 const price = product.price ?? 0;
                 const qty = item.quantity ?? 0;
                 const rawCategory = product.get("big_category") || "";
-                const upperCategory = rawCategory.trim().toUpperCase();
+                const upperCategory = String(rawCategory).trim().toUpperCase();
                 const matchedCategory = categoryMap[upperCategory];
 
                 let categoryKey = null;
@@ -98,10 +90,11 @@ router.post("/", async (req, res) => {
                 }
 
                 if (!stockMap[materialId]) {
-                    stockMap[materialId] = { qty: 0, price, category: categoryKey };
+                    stockMap[materialId] = { qty: 0, amount: 0, category: categoryKey };
                 }
 
                 stockMap[materialId].qty += (type === "input") ? qty : -qty;
+                stockMap[materialId].amount += (type === "input" ? qty : -qty) * price;
             });
         };
 
@@ -131,9 +124,10 @@ router.post("/", async (req, res) => {
                 }
 
                 if (!stockMap[materialId]) {
-                    stockMap[materialId] = { qty: 0, price, category: categoryKey };
+                    stockMap[materialId] = { qty: 0, amount: 0, category: categoryKey };
                 }
                 stockMap[materialId].qty += qty;
+                stockMap[materialId].amount += qty * price;
             }
         });
 
@@ -148,35 +142,26 @@ router.post("/", async (req, res) => {
             let monthlyInputs = [];
             let monthlyOutputs = [];
 
-            try {
-                [monthlyInputs, monthlyOutputs] = await Promise.all([
-                    Input.findAll({
-                        where: { date: { [Op.between]: [startDate, endDate] } },
-                        attributes: ["material_id", "quantity"],
-                        include: [{
-                            model: Product,
-                            as: "product",
-                            attributes: ["material_id", "price", "big_category"],
-                        }],
-                    }),
-                    Output.findAll({
-                        where: { date: { [Op.between]: [startDate, endDate] } },
-                        attributes: ["material_id", "quantity"],
-                        include: [{
-                            model: Product,
-                            as: "product",
-                            attributes: ["material_id", "price", "big_category"],
-                        }],
-                    }),
-                ]);
-            } catch (error) {
-                if (error.original && error.original.code === 'ER_NO_SUCH_TABLE') {
-                    // 월별 조회 에러는 로그만 남기고 빈 배열로 진행 (계속 진행)
-                    // console.warn(`⚠️ 테이블이 존재하지 않음 (${department}), ${month}월 Local 데이터 없이 진행`);
-                } else {
-                    throw error;
-                }
-            }
+            [monthlyInputs, monthlyOutputs] = await Promise.all([
+                Input.findAll({
+                    where: { date: { [Op.between]: [startDate, endDate] } },
+                    attributes: ["material_id", "quantity"],
+                    include: [{
+                        model: Product,
+                        as: "product",
+                        attributes: ["material_id", "price", "big_category"],
+                    }],
+                }),
+                Output.findAll({
+                    where: { date: { [Op.between]: [startDate, endDate] } },
+                    attributes: ["material_id", "quantity"],
+                    include: [{
+                        model: Product,
+                        as: "product",
+                        attributes: ["material_id", "price", "big_category"],
+                    }],
+                }),
+            ]);
 
             // 카테고리별 데이터 처리
             const monthData = {};
@@ -188,13 +173,14 @@ router.post("/", async (req, res) => {
             const process = (records, type) => {
                 records.forEach(item => {
                     const product = item.product;
+                    if (!product && type === "input") throw new Error("입고 자재 연결을 확인해 주세요.");
                     if (!product) return;
 
                     const materialId = product.material_id;
                     const price = product.price ?? 0;
                     const qty = item.quantity ?? 0;
                     const rawCategory = product.get("big_category") || "";
-                    const upperCategory = rawCategory.trim().toUpperCase();
+                    const upperCategory = String(rawCategory).trim().toUpperCase();
                     const matchedCategory = categoryMap[upperCategory];
 
                     let categoryKey = null;
@@ -218,10 +204,11 @@ router.post("/", async (req, res) => {
                     }
 
                     if (!stockMap[materialId]) {
-                        stockMap[materialId] = { qty: 0, price, category: categoryKey };
+                        stockMap[materialId] = { qty: 0, amount: 0, category: categoryKey };
                     }
 
                     stockMap[materialId].qty += (type === "input") ? qty : -qty;
+                    stockMap[materialId].amount += (type === "input" ? qty : -qty) * price;
                 });
             };
 
@@ -256,17 +243,18 @@ router.post("/", async (req, res) => {
                     // stockMap 업데이트 (remaining 계산용)
                     const materialId = item.material_id || `API_${item.id}`;
                     if (!stockMap[materialId]) {
-                        stockMap[materialId] = { qty: 0, price, category: categoryKey };
+                        stockMap[materialId] = { qty: 0, amount: 0, category: categoryKey };
                     }
                     stockMap[materialId].qty += qty;
+                    stockMap[materialId].amount += qty * price;
                 }
             });
 
             // Statement와 동일한 방식으로 remaining 계산
             for (const materialId in stockMap) {
-                const { qty, price, category } = stockMap[materialId];
+                const { qty, amount, category } = stockMap[materialId];
                 if (qty > 0 && monthData[category]) {
-                    monthData[category].remaining += qty * price;
+                    monthData[category].remaining += amount;
                 }
             }
 

@@ -11,6 +11,7 @@ const InputModify = () => {
     const [user, setUser] = useState(null); // user를 가장 먼저 선언
     // 커스텀 훅으로 데이터/필터 상태 관리
     const {
+        loadError,
         materials,
         setMaterials,
         searchTerm,
@@ -57,7 +58,7 @@ const InputModify = () => {
     const pagedMaterials = finalFilteredMaterials.slice(0, visibleCount);
 
     // 전체 체크박스 상태 (pagedMaterials 기준)
-    const allChecked = pagedMaterials.length > 0 && pagedMaterials.every((_, idx) => selectedRows.has(idx));
+    const allChecked = pagedMaterials.some(row => !row.readOnly) && pagedMaterials.every((row, idx) => row.readOnly || selectedRows.has(idx));
     const isIndeterminate = pagedMaterials.some((_, idx) => selectedRows.has(idx)) && !allChecked;
 
     // 전체 체크박스 핸들러 (보이는 것만)
@@ -65,7 +66,7 @@ const InputModify = () => {
         if (e.target.checked) {
             // 보이는 것만 추가
             const newRows = new Set(selectedRows);
-            pagedMaterials.forEach((_, idx) => newRows.add(idx));
+            pagedMaterials.forEach((row, idx) => { if (!row.readOnly) newRows.add(idx); });
             setSelectedRows(newRows);
         } else {
             // 보이는 것만 해제
@@ -165,7 +166,7 @@ const InputModify = () => {
     };
     const handleBatchEdit = async () => {
         if (!batchEditMode || !batchEditValue) return;
-        const rowsToUpdate = finalFilteredMaterials.filter((_, idx) => selectedRows.has(idx));
+        const rowsToUpdate = finalFilteredMaterials.filter((row, idx) => !row.readOnly && selectedRows.has(idx));
         if (rowsToUpdate.length === 0) {
             alert("수정할 행을 선택해주세요.");
             return;
@@ -210,6 +211,7 @@ const InputModify = () => {
             <User_info setUser={setUser} />
             <div>
                 <div style={{ width: '70%', margin: '0 auto' }}>
+                    {loadError && <div role="alert">입고 내역 조회 실패 <button onClick={() => fetchData()}>다시 시도</button></div>}
                     <InputModifyToolbar
                         startDate={startDate}
                         setStartDate={setStartDate}

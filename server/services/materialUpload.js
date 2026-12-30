@@ -1,7 +1,8 @@
-const { createHash } = require('node:crypto');
+const { withNewMaterialTables } = require('./materialTables');
+const { locationName } = require('./businessLocation');
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-const identifier = name => `\`${name.replace(/`/g, '``')}\``;
+
 
 function number(value, label) {
   if (value == null || value === '' || (typeof value === 'string' && !value.trim())) return 0;
@@ -42,46 +43,27 @@ function validateUpload(body = {}) {
     }
     return row;
   });
-  return { businessLocation, department, username: username.trim(), csvData: rows, year };
+  return { businessLocation: locationName(businessLocation), department, username: username.trim(), csvData: rows, year };
 }
 
 function createUploadHandler({ db, assertPeriodUnlocked, createTables, insertDataWithTransaction }) {
   return async (req, res) => {
-    let connection;
-    let lockName;
     try {
       const { businessLocation, department, username, csvData, year } = validateUpload(req.body);
-      const tables = ['input', 'output', 'product'].map(suffix => require('./materialTables').tableName(businessLocation, department, suffix));
       // Check every period actually written, not only the prior-year carryover.
       const dates = [`${year - 1}-12-31`];
       for (let month = 0; month < 12; month++) {
         if (csvData.some(row => row.monthlyInputs[month] || row.monthlyOutputs[month])) dates.push(`${year}-${String(month + 1).padStart(2, '0')}-01`);
       }
       for (const date of dates) await assertPeriodUnlocked({ businessLocation, department, date, actionLabel: '등록' });
-      connection = await db.getConnection();
-      const name = `materials-upload:${createHash('sha256').update(tables[0]).digest('hex').slice(0, 32)}`;
-      const [locks] = await connection.query('SELECT GET_LOCK(?, 0) AS acquired', [name]);
-      if (Number(locks[0].acquired) !== 1) throw fail('같은 사업소·부서의 등록이 진행 중입니다. 완료 후 현황을 확인해주세요.', 409);
-      lockName = name;
-      for (const table of tables) {
-        const [exists] = await connection.query('SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [table]);
-        if (Number(exists[0].count)) {
-          const [rows] = await connection.query(`SELECT 1 AS present FROM ${identifier(table)} LIMIT 1`);
-          if (rows.length) throw fail('이미 등록된 자재 또는 입출고 자료가 있습니다. 최초 등록 화면에서는 추가·덮어쓰기를 할 수 없습니다.', 409);
-        }
-      }
-      // MySQL DDL commits implicitly. Empty tables left after failure are reusable.
-      await createTables(...tables, connection);
-      const summary = await insertDataWithTransaction(...tables, businessLocation, department, username, csvData, year, connection);
+      const summary = await withNewMaterialTables(db, businessLocation, department, async (names, connection) => {
+        const tables = [names.input, names.output, names.product];
+        await createTables(...tables, connection);
+        return insertDataWithTransaction(...tables, businessLocation, department, username, csvData, year, connection);
+      });
       res.status(200).json({ message: `${year}년 자재 데이터가 저장되었습니다.`, summary });
     } catch (error) {
       res.status(error.status || 500).json({ message: error.message || '자재 등록 중 오류가 발생했습니다.' });
-    } finally {
-      if (lockName) {
-        try { await connection.query('SELECT RELEASE_LOCK(?)', [lockName]); }
-        catch { connection.destroy(); connection = null; }
-      }
-      connection?.release();
     }
   };
 }

@@ -58,7 +58,7 @@ const Product = { findOne: async options => {
     transaction.state = structuredClone({ inputs, outputs, apiRows });
     events.push('lock');
   }
-  return options.where.material_id === 'm1' ? { material_id: 'm1' } : null;
+  return options.where.material_id === 'm1' ? { material_id: 'm1', price: 1200 } : null;
 } };
 require.cache[require.resolve('../models/material')] = { exports: { createModels: () => ({ Input, Output, Product }), ApiMainProduct } };
 const { quantity, dateValue } = require('../services/inventoryTransactions');
@@ -114,6 +114,16 @@ test('unsigned requests cannot reach inventory or upload; cross-office/departmen
   assert.equal((await request('/api/materials/output', { ...outputBody(), department: '시설' })).status, 403);
   assert.equal(outputs.length, 0);
 });
+test('manual input cannot create groupware rows even for site and global admins', async () => {
+  const body = { business_location: 'GK', department: 'ITS', type: 'manual_input', items: [{ name: '베어링', quantity: 1, price: 1000 }] };
+  for (const user of [2, 9]) {
+    const response = await request('/api/materials/input/manual/api-main', body, { user });
+    assert.equal(response.status, 410);
+    assert.equal((await response.json()).success, false);
+  }
+  assert.deepEqual(apiRows, []);
+  assert.equal(inputs.length, 1);
+});
 test('server reloads account authority instead of trusting stale admin claims', async () => {
   assert.equal((await request('/api/upload', { businessLocation: 'GK', department: 'ITS' }, { claims: { admin: 99, business_location: 'CM' } })).status, 403);
   delete users[1];
@@ -156,6 +166,20 @@ test('split preserves total and rejects fractional/over-count splits', async () 
   const body = { business_location: 'GK', department: 'ITS', splits: [{ date: '2026-12-01', quantity: 2 }, { date: '2026-12-02', quantity: 2 }] };
   assert.equal((await request('/api/materials/output/split/m1/1', body)).status, 200);
   assert.equal(outputs.length, 2); assert.equal(outputs.reduce((n, row) => n + row.quantity, 0), 4);
+});
+test('groupware rows cannot be edited or deleted even by a global admin', async () => {
+  apiRows = [{ id: 123, material_id: 'm1', business_location: 'GK', department: 'ITS', quantity: 100, date: '2026-01-01' }];
+  const body = { business_location: 'GK', department: 'ITS', input_date: '2026-12-01', input_quantity: 1 };
+  for (const method of ['PUT', 'DELETE']) assert.equal((await request('/api/materials/input/m1/gw_123', body, { method, user: 9 })).status, 403);
+  assert.equal(apiRows[0].quantity, 100);
+});
+test('ordinary input and edits use the existing input columns', async () => {
+  const scope = { business_location: 'GK', department: 'ITS' };
+  const response = await request('/api/materials/input', { ...scope, materials: [{ material_id: 'm1', inputQty: 2, price: 42 }], comment: 'test', date: '2026-10-01' });
+  assert.equal(response.status, 200);
+  assert.equal(inputs[1].price, undefined);
+  assert.equal((await request('/api/materials/input/m1/2', { ...scope, input_date: '2026-11-01', input_quantity: 1, price: 42 }, { method: 'PUT' })).status, 200);
+  assert.equal(inputs[1].price, undefined);
 });
 test('missing local input never falls back to an unrelated global ID', async () => {
   apiRows = [{ id: 123, material_id: 'foreign', business_location: 'CM사업소', department: 'ITS', quantity: 100, date: '2026-01-01' }];

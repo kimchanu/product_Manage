@@ -1,3 +1,4 @@
+const { Op } = require("sequelize");
 const { createModels, ApiMainProduct } = require("../models/material");
 
 const getAllMaterials = async (businessLocation, department) => {
@@ -5,32 +6,21 @@ const getAllMaterials = async (businessLocation, department) => {
     const { Product, Input, Output } = createModels(businessLocation, department);
 
     // 1. Local DB Products 조회
-    const localProductsPromise = (async () => {
-      try {
-        return await Product.findAll({
-          include: [
-            {
-              model: Input,
-              as: "inputs",
-              attributes: ["id", "quantity", "comment", "date", "user_id"],
-            },
-            {
-              model: Output,
-              as: "outputs",
-              attributes: ["id", "quantity", "comment", "date", "user_id"],
-            },
-          ],
-          raw: false,
-        });
-      } catch (error) {
-        // 테이블이 없는 경우 (아직 생성되지 않음) 빈 배열 반환
-        if (error.original && error.original.code === 'ER_NO_SUCH_TABLE') {
-          console.warn(`Local table not found for ${businessLocation}_${department}, returning empty list.`);
-          return [];
-        }
-        throw error;
-      }
-    })();
+    const localProductsPromise = Product.findAll({
+      include: [
+        {
+          model: Input,
+          as: "inputs",
+          attributes: ["id", "quantity", "comment", "date", "user_id"],
+        },
+        {
+          model: Output,
+          as: "outputs",
+          attributes: ["id", "quantity", "comment", "date", "user_id"],
+        },
+      ],
+      raw: false,
+    });
 
     // 2. Groupware DB Products 조회 (ApiMainProduct)
     // 매핑 로직 추가
@@ -52,21 +42,12 @@ const getAllMaterials = async (businessLocation, department) => {
     const gwMaterialIds = gwProducts.map((p) => p.material_id);
     let gwOutputs = [];
     if (gwMaterialIds.length > 0) {
-      try {
-        gwOutputs = await Output.findAll({
-          where: {
-            material_id: gwMaterialIds,
-          },
-          raw: true,
-        });
-      } catch (error) {
-        if (error.original && error.original.code === 'ER_NO_SUCH_TABLE') {
-          console.warn(`Local Output table not found for ${businessLocation}_${department}, using empty list.`);
-          gwOutputs = [];
-        } else {
-          throw error;
-        }
-      }
+      gwOutputs = await Output.findAll({
+        where: {
+          material_id: gwMaterialIds,
+        },
+        raw: true,
+      });
     }
 
     // 4. 데이터 병합 및 가공
@@ -172,34 +153,28 @@ const getAllMaterials = async (businessLocation, department) => {
   }
 };
 
-// material_id, field, value로 단일 필드 업데이트
-const updateMaterialField = async (material_id, field, value, businessLocation, department) => {
-  try {
-    const { Product } = createModels(businessLocation, department);
-
-    // 1. Local DB Product 업데이트
-    await Product.update(
-      { [field]: value },
-      { where: { material_id } }
-    );
-
-    // 2. Groupware DB (ApiMainProduct) 업데이트
-    await ApiMainProduct.update(
-      { [field]: value },
-      {
-        where: {
-          material_id,
-          business_location: require('./businessLocation').locationVariants(businessLocation),
-          department
-        }
-      }
-    );
-
-    return true;
-  } catch (error) {
-    console.error("자재 정보 수정 오류:", error);
-    throw error;
-  }
+// 그룹웨어 구매 정보는 보존하고 보관 위치와 분류만 관리한다.
+const updateMaterialField = async (ids, field, value, businessLocation, department) => {
+  const { Product, Input } = createModels(businessLocation, department);
+  const { locationVariants, error } = require("./businessLocation");
+  const where = { material_id: ids, business_location: locationVariants(businessLocation), department };
+  const metadata = ["location", "big_category", "category", "sub_category"].includes(field);
+  await Product.sequelize.transaction(async transaction => {
+    // 입고 등록과 같은 순서로 자재를 잠근 뒤 실제 입고 수량이 있는지 확인한다.
+    if (field === "price") {
+      const products = await Product.findAll({ where: { material_id: ids }, attributes: ["material_id", "price"],
+        order: [["material_id", "ASC"]], transaction, lock: transaction.LOCK.UPDATE });
+      const changed = products.filter(row => row.price == null || Number(row.price) !== Number(value)).map(row => row.material_id);
+      if (changed.length && await Input.findOne({
+        where: { material_id: changed, quantity: { [Op.gt]: 0 } }, attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE
+      })) throw error("입고 이력이 있는 자재는 단가를 변경할 수 없습니다. 새 단가는 수동 입고에서 별도 자재로 등록해 주세요.", 409);
+    }
+    if (!metadata && await ApiMainProduct.findOne({ where, transaction, lock: transaction.LOCK.UPDATE })) {
+      throw error("그룹웨어 자재는 위치와 분류만 변경할 수 있습니다. 선택 항목을 확인해 주세요.", 403);
+    }
+    await Product.update({ [field]: value }, { where: { material_id: ids }, transaction });
+    if (metadata) await ApiMainProduct.update({ [field]: value }, { where, transaction });
+  });
 };
 
 module.exports = { getAllMaterials, updateMaterialField };

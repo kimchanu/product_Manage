@@ -139,7 +139,8 @@ const InputModifyTable = ({
                                         <input
                                             type="checkbox"
                                             className="form-checkbox"
-                                            checked={selectedRows.has(idx)}
+                                            disabled={item.readOnly}
+                                            checked={!item.readOnly && selectedRows.has(idx)}
                                             onChange={() => handleRowSelect(idx)}
                                         />
                                     </td>
@@ -189,7 +190,7 @@ const InputModifyTable = ({
                                         )}
                                     </td>
                                     <td className="px-4 py-2 text-center w-28">
-                                        {editRowIndex === idx ? (
+                                        {item.readOnly ? <span className="text-gray-500">그룹웨어 · 읽기 전용</span> : editRowIndex === idx ? (
                                             <div className="flex justify-center gap-2">
                                                 <button
                                                     onClick={(e) => { e.stopPropagation(); handleSaveClick(idx); }}

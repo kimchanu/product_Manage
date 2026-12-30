@@ -1,3 +1,4 @@
+import useReportBudget from './Budget/useReportBudget';
 import { apiFetch } from '../utils/apiFetch';
 import { reportLocation, normalizeLocation } from '../utils/businessLocation';
 import React, { useEffect, useState } from "react";
@@ -15,8 +16,6 @@ const Statement = ({ selectedBusinessLocation }) => {
     const [user, setUser] = useState(null);
     const [stats, setStats] = useState({});
     const [categories, setCategories] = useState([]);
-    const [budgetData, setBudgetData] = useState(null);
-    const [departmentBudgets, setDepartmentBudgets] = useState({}); // 부서별 예산 데이터
     const [reportType, setReportType] = useState(searchParams.get("type") || "allPartMonthly"); // URL 파라미터에서 초기값 가져오기 (기본값 전파트 월간)
 
     // 실제 사용할 사업소 결정: 선택된 사업소가 있으면 그것을 사용, 없으면 user의 사업소 사용
@@ -27,90 +26,45 @@ const Statement = ({ selectedBusinessLocation }) => {
     const businessName = normalizeLocation(currentBusinessLocation);
 
 
-    useEffect(() => {
-        const fetchBudget = async () => {
-            if (!user || !currentBusinessLocation) return;
-
-            try {
-                const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${year}`);
-                if (!response.ok) throw new Error("예산 조회 실패");
-                const data = await response.json();
-                console.log(data);
-
-                // 전파트 월간보고서인 경우 부서별 예산 조회
-                if (reportType === "allPartMonthly") {
-                    const locationToUse = normalizeLocation(currentBusinessLocation);
-                    const budgets = {};
-
-                    ["ITS", "시설", "기전"].forEach(dept => {
-                        const deptBudget = data.budget?.find(
-                            item => {
-                                const budgetLocation = normalizeLocation(item.site);
-                                return locationToUse === budgetLocation && item.department === dept;
-                            }
-                        );
-                        budgets[dept] = deptBudget?.amount || 0;
-                    });
-
-                    setDepartmentBudgets(budgets);
-                    console.log("부서별 예산:", budgets);
-                } else {
-                    // 기존 로직: 사용자 부서의 예산만 조회
-                    const locationToUse = normalizeLocation(currentBusinessLocation);
-                    const departmentBudget = data.budget?.find(
-                        item => {
-                            const budgetLocation = normalizeLocation(item.site);
-                            return locationToUse === budgetLocation && item.department === user.department;
-                        }
-                    );
-
-                    console.log("사용자 정보:", { business_location: currentBusinessLocation, department: user.department });
-                    console.log("정규화된 위치:", normalizeLocation(currentBusinessLocation));
-                    console.log("매칭된 예산:", departmentBudget);
-
-                    setBudgetData(departmentBudget || { amount: 0 });
-                }
-            } catch (err) {
-                console.error("예산 조회 오류:", err);
-                setBudgetData({ amount: 0 });
-                setDepartmentBudgets({});
-            }
-        };
-
-        fetchBudget();
-    }, [user, year, reportType, currentBusinessLocation]);
+    const budgetData = useReportBudget(currentBusinessLocation, year, reportType === "allPartMonthly" ? null : user?.department);
+    const departmentBudgets = budgetData.budgets;
+    const [reportStatus, setReportStatus] = useState("loading");
+    const [revision, setRevision] = useState(0);
+    const reportError = budgetData.error ? "예산 조회 실패" : reportStatus === "error" ? "수불 내역 조회 실패" : "";
+    const ready = !reportError && !budgetData.loading && reportStatus === "ready";
 
     useEffect(() => {
+        let active = true;
+        setReportStatus("loading");
         const fetchStatistics = async () => {
             if (!user || !currentBusinessLocation) return;
+            const validRow = row => ["input", "output", "remaining", "prevStock"].every(field => Number.isFinite(row?.[field]));
 
             // 전파트 월간보고서인 경우
             if (reportType === "allPartMonthly") {
                 const selectedCategories = ["ITS", "TCS", "FTMS", "전산", "기타", "시설", "안전", "장비", "시설보수", "조경", "시설_기타", "기전", "전기", "기계", "소방", "기전_기타", "합 계"];
                 setCategories(selectedCategories);
 
-                try {
-                    const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement/all-part-monthly`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            businessLocation: requestBusinessLocation,
-                            year,
-                            month,
-                            budget: budgetData?.amount || 0,
-                        }),
-                    });
+                const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement/all-part-monthly`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        businessLocation: requestBusinessLocation,
+                        year,
+                        month,
+                        budget: budgetData.amount,
+                    }),
+                });
 
-                    if (!response.ok) throw new Error("통계 데이터를 가져오지 못했습니다");
+                if (!response.ok) throw new Error("통계 데이터를 가져오지 못했습니다");
 
-                    const data = await response.json();
-                    console.log("전파트 월간보고서 데이터:", data);
-                    console.log("시설_기타 데이터:", data.byCategory?.["시설_기타"]);
-                    console.log("기전_기타 데이터:", data.byCategory?.["기전_기타"]);
-                    setStats(data);
-                } catch (err) {
-                    console.error(err);
-                }
+                const data = await response.json();
+                console.log("전파트 월간보고서 데이터:", data);
+                console.log("시설_기타 데이터:", data.byCategory?.["시설_기타"]);
+                console.log("기전_기타 데이터:", data.byCategory?.["기전_기타"]);
+                if (!Number.isFinite(data?.yearTotalInputAmount) || !selectedCategories.every(cat => validRow(data.byCategory?.[cat])) ||
+                    !["ITS", "시설", "기전"].every(dept => Number.isFinite(data.departmentYearTotalInputAmount?.[dept]))) throw new Error("월간 조회 실패");
+                if (active) setStats(data);
                 return;
             }
 
@@ -125,32 +79,30 @@ const Statement = ({ selectedBusinessLocation }) => {
                 selectedCategories = ["안전", "장비", "시설보수", "조경", "기타", "합 계"];
             }
             setCategories(selectedCategories);
-            try {
-                const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        businessLocation: requestBusinessLocation,
-                        department: user.department,
-                        year,
-                        month,
-                        categories: selectedCategories,
-                    }),
-                });
+            const response = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    businessLocation: requestBusinessLocation,
+                    department: user.department,
+                    year,
+                    month,
+                    categories: selectedCategories,
+                }),
+            });
 
-                if (!response.ok) throw new Error("통계 데이터를 가져오지 못했습니다");
+            if (!response.ok) throw new Error("통계 데이터를 가져오지 못했습니다");
 
-                const data = await response.json();
-                console.log(data);
-                setStats(data);
-            } catch (err) {
-                console.error(err);
-                setStats({});
-            }
+            const data = await response.json();
+            console.log(data);
+            if (!Number.isFinite(data?.yearTotalInputAmount) || !selectedCategories.every(cat => validRow(data.byCategory?.[cat]))) throw new Error("월간 조회 실패");
+            if (active) setStats(data);
         };
 
-        fetchStatistics();
-    }, [user, year, month, reportType, budgetData, currentBusinessLocation, requestBusinessLocation]);
+        fetchStatistics().then(() => { if (active) setReportStatus("ready"); })
+            .catch(() => { if (active) setReportStatus("error"); });
+        return () => { active = false; };
+    }, [revision, user, year, month, reportType, budgetData.amount, currentBusinessLocation, requestBusinessLocation]);
 
     const renderRow = (cat) => {
         // 하위 카테고리 합산 헬퍼 (UI 표시용)
@@ -246,21 +198,22 @@ const Statement = ({ selectedBusinessLocation }) => {
                             onYearChange={setYear}
                             onMonthChange={setMonth}
                         />
-                        <ExcelStatementReport
+                        {ready && <ExcelStatementReport
                             stats={stats}
                             categories={categories}
                             year={year}
                             month={month}
                             user={user}
-                            budgetAmount={budgetData?.amount || 0}
+                            budgetAmount={budgetData.amount}
                             currentMonthAmount={stats.byCategory?.["합 계"]?.input || 0}
                             yearTotalInputAmount={stats.yearTotalInputAmount || 0}
-                            remainingAmount={(budgetData?.amount || 0) - (stats.yearTotalInputAmount || 0)}
+                            remainingAmount={budgetData.amount == null ? "—" : budgetData.amount - stats.yearTotalInputAmount}
                             reportType={reportType} // 추가: 보고서 유형 전달
                             departmentBudgets={departmentBudgets} // 전파트 월간보고서용 부서별 예산
                             departmentYearTotalInputAmount={stats.departmentYearTotalInputAmount} // 전파트 월간보고서용 부서별 집행누계
-                        />
+                        />}
                         <button
+                            disabled={!ready}
                             onClick={() => window.print()}
                             className="px-4 py-1 bg-green-600 text-white rounded-md text-sm font-medium hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-colors"
                         >
@@ -270,6 +223,8 @@ const Statement = ({ selectedBusinessLocation }) => {
                 </div>
             </div>
 
+            {reportError ? <div role="alert" className="p-4 text-red-700">{reportError} · 보고서 집계를 중단했습니다. <button className="underline" onClick={() => budgetData.error ? window.location.reload() : setRevision(n => n + 1)}>다시 시도</button></div>
+                : !ready ? <p role="status">조회 중…</p> : <>
             <div className="print-fit">
                 <div className="print-sheet mx-auto">
                     {/* 1. 인쇄용 헤더 (화면에서는 숨김, 인쇄 시에만 한 줄 배치) */}
@@ -400,7 +355,7 @@ const Statement = ({ selectedBusinessLocation }) => {
                                 // 전파트 월간보고서: 부서별로 행 표시
                                 <>
                                     {["ITS", "시설", "기전"].map((dept) => {
-                                        const deptBudget = departmentBudgets[dept] || 0;
+                                        const deptBudget = departmentBudgets[dept];
                                         const deptMonthInput = stats.byCategory?.[dept]?.input || 0;
                                         const deptYearTotalInput = stats.departmentYearTotalInputAmount?.[dept] || 0;
                                         const deptRemaining = deptBudget - deptYearTotalInput;
@@ -409,11 +364,11 @@ const Statement = ({ selectedBusinessLocation }) => {
                                         return (
                                             <tr key={dept}>
                                                 <td className="border border-black h-12" colSpan={3}>{dept}</td>
-                                                <td className="border border-black h-12 text-right pr-4" colSpan={9}>{deptBudget.toLocaleString()}</td>
+                                                <td className="border border-black h-12 text-right pr-4" colSpan={9}>{deptBudget?.toLocaleString() ?? "미등록"}</td>
                                                 <td className="border border-black h-12 text-right pr-4" colSpan={8}>{deptMonthInput.toLocaleString()}</td>
                                                 <td className="border border-black h-12 text-right pr-4" colSpan={8}>{deptYearTotalInput.toLocaleString()}</td>
-                                                <td className="border border-black h-12 font-bold text-right pr-4" colSpan={9}>{deptRemaining.toLocaleString()}</td>
-                                                <td className="border border-black h-12 font-bold text-base" colSpan={4}>{executionRate}%</td>
+                                                <td className="border border-black h-12 font-bold text-right pr-4" colSpan={9}>{deptBudget == null ? "—" : deptRemaining.toLocaleString()}</td>
+                                                <td className="border border-black h-12 font-bold text-base" colSpan={4}>{deptBudget > 0 ? executionRate + "%" : "—"}</td>
                                             </tr>
                                         );
                                     })}
@@ -425,19 +380,17 @@ const Statement = ({ selectedBusinessLocation }) => {
                                         {month.toString().padStart(2, "0")}월
                                     </td>
                                     <td className="border border-black h-12 text-right pr-4" colSpan={9}>
-                                        {(categories.length > 0 && budgetData?.amount) ? budgetData.amount.toLocaleString() : 0}
+                                        {budgetData.amount?.toLocaleString() ?? "미등록"}
                                     </td>
                                     <td className="border border-black h-12 text-right pr-4" colSpan={8}>{(stats.byCategory?.["합 계"]?.input || 0).toLocaleString()}</td>
                                     <td className="border border-black h-12 text-right pr-4" colSpan={8}>{(stats.yearTotalInputAmount || 0).toLocaleString()}</td>
                                     <td className="border border-black h-12 font-bold text-right pr-4" colSpan={9}>
-                                        {(categories.length > 0 && budgetData?.amount)
-                                            ? ((budgetData.amount || 0) - (stats.yearTotalInputAmount || 0)).toLocaleString()
-                                            : 0}
+                                        {budgetData.amount == null ? "—" : (budgetData.amount - stats.yearTotalInputAmount).toLocaleString()}
                                     </td>
                                     <td className="border border-black h-12 font-bold text-base" colSpan={4}>
                                         {budgetData?.amount > 0
                                             ? (((stats.yearTotalInputAmount || 0) / budgetData.amount) * 100).toFixed(1)
-                                            : 0}%
+                                            : "—"}{budgetData.amount > 0 && "%"}
                                     </td>
                                 </tr>
                             )}
@@ -445,6 +398,7 @@ const Statement = ({ selectedBusinessLocation }) => {
                     </table>
                 </div>
             </div>
+            </>}
         </div>
     );
 };

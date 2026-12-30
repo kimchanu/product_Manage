@@ -33,78 +33,69 @@ router.post("/", async (req, res) => {
         let recentOutputs = [];
         let allOutputsRaw = [];
 
-        try {
-            // 모든 자재 정보 조회
-            allProducts = await Product.findAll({
-                attributes: ['material_id', 'price', 'name', 'material_code', 'specification'],
-                raw: true
-            });
+        // 모든 자재 정보 조회
+        allProducts = await Product.findAll({
+            attributes: ['material_id', 'price', 'name', 'material_code', 'specification'],
+            raw: true
+        });
 
-            // 🔹 누적 출고 데이터 조회 (해당 월까지의 데이터)
-            const cumulativeEndDate = new Date(year, month, 0);
-            cumulativeEndDate.setHours(23, 59, 59, 999);
+        // 🔹 누적 출고 데이터 조회 (해당 월까지의 데이터)
+        const cumulativeEndDate = new Date(year, month, 0);
+        cumulativeEndDate.setHours(23, 59, 59, 999);
 
-            console.log(`누적 계산 종료일: ${cumulativeEndDate.toISOString()}`);
+        console.log(`누적 계산 종료일: ${cumulativeEndDate.toISOString()}`);
 
-            // 디버깅용 로그 (생략 가능하지만 유지)
-            // const allOutputsDebug = ...
+        // 디버깅용 로그 (생략 가능하지만 유지)
+        // const allOutputsDebug = ...
 
-            cumulativeOutputs = await Output.findAll({
-                where: {
-                    date: {
-                        [Op.lte]: cumulativeEndDate
-                    }
-                },
-                order: [['date', 'ASC']],
-                attributes: ['quantity', 'date', 'material_id'],
-                raw: true
-            });
+        cumulativeOutputs = await Output.findAll({
+            where: {
+                date: {
+                    [Op.lte]: cumulativeEndDate
+                }
+            },
+            order: [['date', 'ASC']],
+            attributes: ['quantity', 'date', 'material_id'],
+            raw: true
+        });
 
-            // 🔸 월 출고 금액 계산 (선택 월만)
-            monthlyOutputs = await Output.findAll({
+        // 🔸 월 출고 금액 계산 (선택 월만)
+        monthlyOutputs = await Output.findAll({
+            where: {
+                date: {
+                    [Op.between]: [startDate, endDate]
+                }
+            },
+            attributes: ['quantity', 'date', 'material_id', 'user_id'],
+            raw: true
+        });
+
+        // 🔸 최근 출고 내역 (선택 월 기준 상위 5건)
+        recentOutputs = await Output.findAll({
+            where: {
+                date: {
+                    [Op.between]: [startDate, endDate]
+                }
+            },
+            limit: 5,
+            order: [['date', 'DESC']],
+            attributes: ['quantity', 'date', 'material_id', 'user_id'],
+            raw: true
+        });
+
+        if (includeAllOutputs) {
+            allOutputsRaw = await Output.findAll({
                 where: {
                     date: {
                         [Op.between]: [startDate, endDate]
                     }
                 },
-                attributes: ['quantity', 'date', 'material_id', 'user_id'],
-                raw: true
-            });
-
-            // 🔸 최근 출고 내역 (선택 월 기준 상위 5건)
-            recentOutputs = await Output.findAll({
-                where: {
-                    date: {
-                        [Op.between]: [startDate, endDate]
-                    }
-                },
-                limit: 5,
                 order: [['date', 'DESC']],
                 attributes: ['quantity', 'date', 'material_id', 'user_id'],
                 raw: true
             });
-
-            if (includeAllOutputs) {
-                allOutputsRaw = await Output.findAll({
-                    where: {
-                        date: {
-                            [Op.between]: [startDate, endDate]
-                        }
-                    },
-                    order: [['date', 'DESC']],
-                    attributes: ['quantity', 'date', 'material_id', 'user_id'],
-                    raw: true
-                });
-            }
-
-        } catch (error) {
-            if (error.original && error.original.code === 'ER_NO_SUCH_TABLE') {
-                console.warn(`⚠️ 테이블이 존재하지 않음 (${department}), Local 데이터 없이 진행`);
-                // 빈 배열 유지
-            } else {
-                throw error;
-            }
         }
+
 
         const { ApiMainProduct } = require("../models/material"); // Ensure this is imported if not already, or use the one I will add at top
 
@@ -112,20 +103,16 @@ router.post("/", async (req, res) => {
         const locationName = locationMapping[businessLocation] || businessLocation;
 
         let apiProducts = [];
-        try {
-            apiProducts = await ApiMainProduct.findAll({
-                attributes: ['material_id', 'price', 'name', 'material_code', 'specification'],
-                where: {
-                    business_location: {
-                        [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
-                    },
-                    department: department
+        apiProducts = await ApiMainProduct.findAll({
+            attributes: ['material_id', 'price', 'name', 'material_code', 'specification'],
+            where: {
+                business_location: {
+                    [Op.or]: require('../services/businessLocation').locationVariants(businessLocation)
                 },
-                raw: true
-            });
-        } catch (error) {
-            console.warn("ApiMainProduct 조회 실패 (무시됨):", error.message);
-        }
+                department: department
+            },
+            raw: true
+        });
 
         const productMap = new Map();
 
@@ -168,21 +155,15 @@ router.post("/", async (req, res) => {
                 monthEnd.setHours(23, 59, 59, 999);
 
                 let monthOutputs = [];
-                try {
-                    monthOutputs = await Output.findAll({
-                        where: {
-                            date: {
-                                [Op.between]: [monthStart, monthEnd]
-                            }
-                        },
-                        attributes: ['quantity', 'material_id'],
-                        raw: true
-                    });
-                } catch (error) {
-                    if (!(error.original && error.original.code === 'ER_NO_SUCH_TABLE')) {
-                        console.error('월별 추이 조회 중 에러 (무시됨):', error.message);
-                    }
-                }
+                monthOutputs = await Output.findAll({
+                    where: {
+                        date: {
+                            [Op.between]: [monthStart, monthEnd]
+                        }
+                    },
+                    attributes: ['quantity', 'material_id'],
+                    raw: true
+                });
 
                 const monthAmount = monthOutputs.reduce((sum, output) => {
                     const product = productMap.get(output.material_id);

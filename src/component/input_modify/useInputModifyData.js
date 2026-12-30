@@ -2,6 +2,7 @@ import { reportLocation } from '../../utils/businessLocation';
 import { useState, useEffect, useMemo } from "react";
 
 const useInputModifyData = (user) => {
+    const [loadError, setLoadError] = useState(false);
     const [materials, setMaterials] = useState([]);
     const [searchTerm, setSearchTerm] = useState("");
     const currentYear = new Date().getFullYear();
@@ -26,10 +27,12 @@ const useInputModifyData = (user) => {
                 }),
             });
             const result = await response.json();
-            if (!Array.isArray(result)) throw new Error("자재 데이터가 올바른 형식이 아님");
+            if (!response.ok || !Array.isArray(result)) throw new Error("자재 데이터가 올바른 형식이 아님");
+            setLoadError(false);
             setMaterials(result);
         } catch (error) {
             console.error("서버 요청 오류:", error);
+            setLoadError(true);
             setMaterials([]);
         }
     };
@@ -69,6 +72,7 @@ const useInputModifyData = (user) => {
                     name: material.name,
                     specification: material.specification,
                     price: material.price,
+                    readOnly: material.source === 'groupware' || String(input.id).startsWith('gw_'),
                     input_quantity: input.quantity,
                     input_date: input.date,
                     input_user: input.user_id,
@@ -101,6 +105,7 @@ const useInputModifyData = (user) => {
     });
 
     return {
+        loadError,
         materials,
         setMaterials,
         searchTerm,

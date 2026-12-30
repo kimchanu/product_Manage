@@ -51,7 +51,7 @@ async function createTables(inputTable, outputTable, productTable, existingConne
   const productTableName = escapeIdentifier(productTable);
 
   const createInputTable = `
-    CREATE TABLE IF NOT EXISTS ${inputTableName} (
+    CREATE TABLE ${inputTableName} (
       id INT AUTO_INCREMENT PRIMARY KEY,
       business_location VARCHAR(50),
       department VARCHAR(50),
@@ -63,7 +63,7 @@ async function createTables(inputTable, outputTable, productTable, existingConne
     )`;
 
   const createOutputTable = `
-    CREATE TABLE IF NOT EXISTS ${outputTableName} (
+    CREATE TABLE ${outputTableName} (
       id INT AUTO_INCREMENT PRIMARY KEY,
       business_location VARCHAR(50),
       department VARCHAR(50),
@@ -75,7 +75,7 @@ async function createTables(inputTable, outputTable, productTable, existingConne
     )`;
 
   const createProductTable = `
-    CREATE TABLE IF NOT EXISTS ${productTableName} (
+    CREATE TABLE ${productTableName} (
       id INT AUTO_INCREMENT PRIMARY KEY,
       business_location VARCHAR(50),
       department VARCHAR(50),
@@ -242,33 +242,15 @@ router.post("/create-tables", async (req, res) => {
     });
   }
 
-  const { tableName } = require('../services/materialTables');
-  const inputTable = tableName(businessLocation, department, 'input');
-  const outputTable = tableName(businessLocation, department, 'output');
-  const productTable = tableName(businessLocation, department, 'product');
-
   try {
-    const tableExists = await checkTableExists(inputTable);
-    if (tableExists) {
-      return res.status(400).json({
-        success: false,
-        message: `이미 테이블이 존재합니다. (${inputTable})`,
-      });
-    }
-
-    await createTables(inputTable, outputTable, productTable);
-
-    res.status(200).json({
-      success: true,
-      message: `테이블이 성공적으로 생성되었습니다. (${inputTable}, ${outputTable}, ${productTable})`,
+    const { withNewMaterialTables } = require('../services/materialTables');
+    const names = await withNewMaterialTables(db, businessLocation, department, async (tables, connection) => {
+      await createTables(tables.input, tables.output, tables.product, connection);
+      return tables;
     });
+    res.status(200).json({ success: true, message: '테이블이 생성되었습니다.', tableNames: names });
   } catch (err) {
-    console.error("테이블 생성 오류:", err);
-    res.status(500).json({
-      success: false,
-      message: "테이블 생성 중 오류가 발생했습니다.",
-      error: err.message,
-    });
+    res.status(err.status || 500).json({ success: false, message: err.status ? err.message : '테이블 생성 중 오류가 발생했습니다.' });
   }
 });
 

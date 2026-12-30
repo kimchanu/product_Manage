@@ -21,13 +21,15 @@ async function withInventoryTransaction(site, department, ids, action) {
   const models = createModels(site, department);
   return models.Input.sequelize.transaction({ isolationLevel: 'READ COMMITTED' }, async transaction => {
     const gwWhere = material_id => ({ material_id, business_location: locationVariants(site), department });
+    const purchasePrices = new Map();
     // Lock stable parent records in a fixed order before reading aggregates.
     for (const material_id of [...new Set(ids)].sort()) {
       const product = await models.Product.findOne({ where: { material_id }, transaction, lock: transaction.LOCK.UPDATE });
       const api = await ApiMainProduct.findAll({ where: gwWhere(material_id), order: [['id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE });
+      if (product) purchasePrices.set(material_id, product.price);
       if (!product && !api.length) throw error('해당 사업소·부서의 자재를 찾을 수 없습니다.', 404);
     }
-    const context = { ...models, ApiMainProduct, transaction, gwWhere };
+    const context = { ...models, ApiMainProduct, transaction, gwWhere, purchasePrices };
     const result = await action(context);
     for (const material_id of [...new Set(ids)]) {
       const local = Number(await models.Input.sum('quantity', { where: { material_id }, transaction }) || 0);

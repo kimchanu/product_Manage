@@ -51,7 +51,7 @@ const ExcelYearlyStatementReport = ({ stats, categories, year, month, user, budg
 
             // 예산 집행현황 값 입력 (A19, D19, M19, AE19)
             worksheet.getCell("A19").value = `${month.toString().padStart(2, "0")}월`;
-            worksheet.getCell("D19").value = budgetAmount;
+            worksheet.getCell("D19").value = budgetAmount ?? "미등록";
             worksheet.getCell("M19").value = currentMonthAmount;
             worksheet.getCell("V19").value = yearTotalInputAmount;
             worksheet.getCell("AE19").value = remainingAmount;
@@ -82,72 +82,17 @@ const ExcelYearlyStatementReport = ({ stats, categories, year, month, user, budg
 
             // 연간 예산집행현황 값 입력 (A19, D19, M19, AE19)
             worksheet.getCell("A19").value = "연간";
-            worksheet.getCell("E19").value = budgetAmount;
-            worksheet.getCell("M19").value = window.yearlyTotalInput || 0;
+            worksheet.getCell("E19").value = budgetAmount ?? "미등록";
+            worksheet.getCell("M19").value = yearTotalInputAmount;
             worksheet.getCell("AC19").value = budgetAmount ?
-                `${(((window.yearlyTotalInput || 0) / budgetAmount) * 100).toFixed(1)}%` : '0%';
-            worksheet.getCell("U19").value = (budgetAmount || 0) - (window.yearlyTotalInput || 0);
+                `${(((yearTotalInputAmount) / budgetAmount) * 100).toFixed(1)}%` : '—';
+            worksheet.getCell("U19").value = remainingAmount;
 
-            // 1월부터 6월까지의 월별 데이터 입력
-            const monthlyData = stats.monthlyData || {};
-
-            // 누적 재고 계산을 위한 변수 (UI와 동일한 방식)
-            let cumulativeStock = 0;
-
-            // 전년도 말일까지의 재고 계산 (UI와 동일한 방식)
-            if (stats.yearlyTotals) {
-                categories.forEach(cat => {
-                    if (cat !== "합 계") {
-                        const firstMonthData = monthlyData[1]?.[cat] || { input: 0, output: 0, remaining: 0 };
-                        const prevYearStock = firstMonthData.remaining - firstMonthData.input;
-                        cumulativeStock += prevYearStock;
-                    }
-                });
-            }
-
-            for (let month = 1; month <= 6; month++) {
-                let totalInput = 0;
-                let totalOutput = 0;
-
-                // 모든 카테고리의 해당 월 데이터 합계
-                categories.forEach(cat => {
-                    if (cat !== "합 계") {
-                        const monthData = monthlyData[month]?.[cat] || { input: 0, output: 0, remaining: 0 };
-                        totalInput += monthData.input;
-                        totalOutput += monthData.output;
-                    }
-                });
-
-                // 누적 재고 계산: 이전 재고 + 입고 - 출고 (UI와 동일)
-                cumulativeStock = cumulativeStock + totalInput - totalOutput;
-
-                const row = 8 + month; // 9행부터 시작 (month=1일 때 9행)
-                worksheet.getCell(`D${row}`).value = totalInput;
-                worksheet.getCell(`I${row}`).value = totalOutput;
-                worksheet.getCell(`O${row}`).value = cumulativeStock;
-            }
-
-            // 7월부터 12월까지의 월별 데이터 입력
-            for (let month = 7; month <= 12; month++) {
-                let totalInput = 0;
-                let totalOutput = 0;
-
-                // 모든 카테고리의 해당 월 데이터 합계
-                categories.forEach(cat => {
-                    if (cat !== "합 계") {
-                        const monthData = monthlyData[month]?.[cat] || { input: 0, output: 0, remaining: 0 };
-                        totalInput += monthData.input;
-                        totalOutput += monthData.output;
-                    }
-                });
-
-                // 누적 재고 계산: 이전 재고 + 입고 - 출고 (UI와 동일)
-                cumulativeStock = cumulativeStock + totalInput - totalOutput;
-
-                const row = month - 6 + 8; // 9행부터 시작 (month=7일 때 9행)
-                worksheet.getCell(`X${row}`).value = totalInput;
-                worksheet.getCell(`AC${row}`).value = totalOutput;
-                worksheet.getCell(`AI${row}`).value = cumulativeStock;
+            for (let month = 1; month <= 12; month++) {
+                const { input, output, remaining } = stats.monthlyData[month]["합 계"];
+                const row = 9 + (month - 1) % 6;
+                const columns = month <= 6 ? ["D", "I", "O"] : ["X", "AC", "AI"];
+                [input, output, remaining].forEach((value, i) => { worksheet.getCell(columns[i] + row).value = value; });
             }
 
             // 연간 데이터 입력 로직 제거 - 월별 데이터가 이미 입력되었으므로 덮어쓰지 않음
@@ -161,11 +106,11 @@ const ExcelYearlyStatementReport = ({ stats, categories, year, month, user, budg
 
             // 전파트 연간 예산집행현황 값 입력 (A19, D19, M19, AE19)
             worksheet.getCell("A19").value = "연간";
-            worksheet.getCell("D19").value = budgetAmount;
-            worksheet.getCell("M19").value = window.yearlyTotalInput || 0;
+            worksheet.getCell("D19").value = budgetAmount ?? "미등록";
+            worksheet.getCell("M19").value = yearTotalInputAmount;
             worksheet.getCell("V19").value = budgetAmount ?
-                `${(((window.yearlyTotalInput || 0) / budgetAmount) * 100).toFixed(1)}%` : '0%';
-            worksheet.getCell("AE19").value = (budgetAmount || 0) - (window.yearlyTotalInput || 0);
+                `${(((yearTotalInputAmount) / budgetAmount) * 100).toFixed(1)}%` : '—';
+            worksheet.getCell("AE19").value = remainingAmount;
 
             // 전파트 통합 데이터 입력 로직 (8~14행 제외, 나머지는 ExcelStatement와 동일)
             categories.forEach((cat, index) => {

@@ -1,77 +1,40 @@
+import { validatedBudgetRows } from './Budget/budgetModel';
 import { apiFetch } from '../utils/apiFetch';
 import { normalizeLocation, reportLocation } from '../utils/businessLocation';
 import React, { useState, useEffect } from 'react';
 
 const Budget_Status_Bar = ({ businessLocation, department, requestLocation }) => {
-    const [stats, setStats] = useState({
-        budget: 0,
-        used: 0,
-        rate: 0
-    });
-    const [loading, setLoading] = useState(false);
-
+    const [result, setResult] = useState(null);
+    const [revision, retry] = useState(0);
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth() + 1;
 
+    const key = JSON.stringify([businessLocation, department, requestLocation, currentYear, currentMonth, revision]);
+    const stats = result?.key === key ? result : null;
     useEffect(() => {
         if (!businessLocation || !department) return;
-
-        const fetchData = async () => {
-            setLoading(true);
-            try {
-                const siteName = normalizeLocation(businessLocation);
-
-                // 2. 예산 조회
-                const budgetRes = await apiFetch(`${process.env.REACT_APP_API_URL}/api/budget?year=${currentYear}`);
-                const budgetData = await budgetRes.json();
-
-                // 해당 사업소(siteName) + 부서(department)의 예산 찾기
-                const targetBudget = (budgetData.budget || []).find(
-                    item => normalizeLocation(item.site) === siteName && item.department === department
-                );
-                const budgetAmount = targetBudget ? Number(targetBudget.amount) : 0;
-
-                // 3. 집행액(입고액) 조회
-                // 부서별 카테고리 정의 (Dashboard.js 참조)
-                const categories = department === "ITS" ? ["TCS", "FTMS", "전산", "기타", "합 계"] :
-                    department === "기전" ? ["전기", "기계", "소방", "기타", "합 계"] :
-                        ["안전", "장비", "시설보수", "조경", "기타", "합 계"]; // 시설
-
-                const statementRes = await apiFetch(`${process.env.REACT_APP_API_URL}/api/statement`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${localStorage.getItem('authToken')}`
-                    },
-                    body: JSON.stringify({
-                        businessLocation: requestLocation || reportLocation(businessLocation),
-                        department: department,
-                        year: currentYear,
-                        month: currentMonth,
-                        categories: categories
-                    })
-                });
-
-                const statementData = await statementRes.json();
-                const usedAmount = statementData.yearTotalInputAmount || 0;
-
-                const rate = budgetAmount > 0 ? (usedAmount / budgetAmount) * 100 : 0;
-
-                setStats({
-                    budget: budgetAmount,
-                    used: usedAmount,
-                    rate: rate
-                });
-
-            } catch (error) {
-                console.error("예산 현황 조회 실패:", error);
-            } finally {
-                setLoading(false);
-            }
+        const controller = new AbortController();
+        const load = async () => {
+            const categories = department === 'ITS' ? ['TCS', 'FTMS', '전산', '기타', '합 계'] :
+                department === '기전' ? ['전기', '기계', '소방', '기타', '합 계'] : ['안전', '장비', '시설보수', '조경', '기타', '합 계'];
+            const base = process.env.REACT_APP_API_URL || '';
+            const { signal } = controller;
+            const [budgetResponse, statementResponse] = await Promise.all([
+                apiFetch(base + '/api/budget?year=' + currentYear, { signal }),
+                apiFetch(base + '/api/statement', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ businessLocation: requestLocation || reportLocation(businessLocation),
+                        department, year: currentYear, month: currentMonth, categories }) }),
+            ]);
+            if (!budgetResponse.ok || !statementResponse.ok) throw new Error();
+            const rows = validatedBudgetRows(await budgetResponse.json(), currentYear);
+            const { yearTotalInputAmount: used } = await statementResponse.json();
+            if (!Number.isFinite(used)) throw new Error();
+            const budget = rows.find(row => normalizeLocation(row.site) === normalizeLocation(businessLocation) && row.department === department)?.amount ?? null;
+            if (!signal.aborted) setResult({ key, used, budget, rate: budget > 0 ? used / budget * 100 : null });
         };
-
-        fetchData();
-    }, [businessLocation, department, requestLocation, currentYear, currentMonth]);
+        load().catch(() => { if (!controller.signal.aborted) setResult({ key, error: true }); });
+        return () => controller.abort();
+    }, [key, businessLocation, department, requestLocation, currentYear, currentMonth]);
 
     if (!businessLocation || !department) return null;
 
@@ -82,9 +45,15 @@ const Budget_Status_Bar = ({ businessLocation, department, requestLocation }) =>
                 {currentYear}년 예산 집행 현황 ({department})
             </h3>
 
-            {loading ? (
+            {!stats ? (
                 <div className="animate-pulse flex space-x-4">
                     <div className="h-4 bg-gray-200 rounded w-full"></div>
+                </div>
+            ) : stats.error ? (
+                <div role="alert">예산 집행 현황 조회 실패 <button type="button" className="underline" onClick={() => retry(n => n + 1)}>다시 시도</button></div>
+            ) : stats.rate === null ? (
+                <div>{stats.budget === null ? "예산 미등록" : "예산 0원 · 집행률 산정 불가"} · 집행액 {stats.used.toLocaleString()}원
+                    {stats.budget === 0 && stats.used > 0 && <strong className="text-red-700"> (예산 초과)</strong>}
                 </div>
             ) : (
                 <div>

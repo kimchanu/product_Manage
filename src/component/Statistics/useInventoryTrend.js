@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { normalizeLocation, reportLocation } from '../../utils/businessLocation';
-import { normalizeTrend } from './statisticsModel';
+import { validatedBudgetRows } from '../Budget/budgetModel';
+import { departments, normalizeTrend } from './statisticsModel';
 
 export default function useInventoryTrend(site, year, detailed = false, includeBudget = detailed) {
   const [revision, setRevision] = useState(0);
@@ -18,12 +19,18 @@ export default function useInventoryTrend(site, year, detailed = false, includeB
       if (!response.ok) throw new Error(data.message || `조회 실패 (${response.status})`);
       return data;
     };
-    const trend = async (selectedYear) => normalizeTrend(await request('/api/statement/yearly-trend', { method: 'POST', body: JSON.stringify({ businessLocation: reportLocation(siteName), year: selectedYear }) }));
+    const trend = async (selectedYear) => {
+      const rows = await request('/api/statement/yearly-trend', { method: 'POST', body: JSON.stringify({ businessLocation: reportLocation(siteName), year: selectedYear }) });
+      if (!Array.isArray(rows) || rows.length !== 12 || rows.some((row, index) => row?.month !== index + 1 ||
+        departments.some(part => !Number.isFinite(row.byDept?.[part]?.input) || !Number.isFinite(row.byDept?.[part]?.output)))) {
+        throw new Error('월별 통계가 누락되었습니다.');
+      }
+      return normalizeTrend(rows);
+    };
     const run = async () => {
       const requests = [trend(year), detailed ? trend(year - 1) : Promise.resolve(null),
         includeBudget ? request(`/api/budget?year=${year}`).then((data) => {
-        if (!Array.isArray(data.budget)) throw new Error('예산 응답 형식이 올바르지 않습니다.');
-        return data.budget.filter((item) => normalizeLocation(item.site) === siteName);
+        return validatedBudgetRows(data, year).filter((item) => normalizeLocation(item.site) === siteName);
       }) : Promise.resolve(null)];
       const results = await Promise.allSettled(requests);
       if (controller.signal.aborted) return;

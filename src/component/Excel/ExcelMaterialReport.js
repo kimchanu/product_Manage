@@ -9,6 +9,7 @@ const ExcelMaterialReport = ({ materials, businessLocation, department }) => {
         }
 
         try {
+            const today = new Date();
             const workbook = new ExcelJS.Workbook();
 
             // 기존 템플릿 파일 읽기
@@ -21,6 +22,8 @@ const ExcelMaterialReport = ({ materials, businessLocation, department }) => {
                 alert("엑셀 시트를 찾을 수 없습니다. 템플릿을 확인하세요.");
                 return;
             }
+
+            worksheet.getCell("A2").value = `${today.getFullYear()}년 자재 수불 대장`;
 
             // 데이터 추가 (8행부터)
             materials.forEach((material, index) => {
@@ -65,7 +68,6 @@ const ExcelMaterialReport = ({ materials, businessLocation, department }) => {
             });
 
             // 파일명 생성 (사업소_부서_날짜)
-            const today = new Date();
             const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
             const fileName = `자재현황_${businessLocation}_${department}_${dateStr}.xlsx`;
 
@@ -98,4 +100,4 @@ const ExcelMaterialReport = ({ materials, businessLocation, department }) => {
     );
 };
 
-export default ExcelMaterialReport; 
+export default ExcelMaterialReport;

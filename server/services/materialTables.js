@@ -1,6 +1,6 @@
-const { locationCode, locationVariants, departments, error } = require('./businessLocation');
+const { locationCode, locationName, locationVariants, departments, error } = require('./businessLocation');
+const { createHash } = require('node:crypto');
 const resolved = new Map();
-const defaults = { GK: 'GK', CM: 'CM', ES: 'ES', KN: '강남사업소', SW: '수원사업소' };
 function key(site, department) {
   const code = locationCode(site);
   if (!code || !departments.includes(department)) throw error('사업소와 부서가 올바르지 않습니다.');
@@ -9,7 +9,38 @@ function key(site, department) {
 function tableName(site, department, type) {
   if (!['input', 'output', 'product'].includes(type)) throw error('잘못된 테이블 종류입니다.');
   const entry = resolved.get(key(site, department));
-  return entry?.[type] || `${defaults[locationCode(site)]}_${department}_${type}`;
+  return entry?.[type] || canonicalTableNames(site, department)[type];
+}
+function canonicalTableNames(site, department) {
+  key(site, department);
+  return Object.fromEntries(['input', 'output', 'product'].map(type => [type, `${locationName(site)}_${department}_${type}`]));
+}
+async function withNewMaterialTables(db, site, department, action) {
+  const tables = canonicalTableNames(site, department);
+  // Both creation routes and every alias share one database advisory lock.
+  const lockName = `materials-create:${createHash('sha256').update(key(site, department)).digest('hex').slice(0, 32)}`;
+  const connection = await db.getConnection();
+  let locked = false;
+  try {
+    const [locks] = await connection.query('SELECT GET_LOCK(?, 0) AS acquired', [lockName]);
+    if (Number(locks[0].acquired) !== 1) throw error('같은 사업소·부서의 테이블 생성이 진행 중입니다.', 409);
+    locked = true;
+    const [rows] = await connection.query('SELECT TABLE_NAME AS table_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()');
+    const candidates = new Set(locationVariants(site).flatMap(alias => ['input', 'output', 'product'].map(type => `${alias}_${department}_${type}`.toLowerCase())));
+    const existing = rows.map(row => row.table_name).filter(name => candidates.has(name.toLowerCase()));
+    if (existing.length) throw error(`기존 자재 테이블이 있습니다 (${existing.join(', ')}). 빈 테이블·일부 테이블도 재생성하거나 최초 등록으로 덮어쓸 수 없습니다.`, 409);
+    return await action(tables, connection);
+  } finally {
+    let broken = false;
+    try {
+      if (locked) await connection.query('SELECT RELEASE_LOCK(?)', [lockName]);
+    } catch {
+      connection.destroy();
+      broken = true;
+    } finally {
+      if (!broken) connection.release();
+    }
+  }
 }
 async function resolveTables(db, site, department) {
   const scope = key(site, department);
@@ -35,4 +66,4 @@ async function resolveTables(db, site, department) {
   else resolved.delete(scope);
   return entry || null;
 }
-module.exports = { tableName, resolveTables };
+module.exports = { tableName, resolveTables, canonicalTableNames, withNewMaterialTables };

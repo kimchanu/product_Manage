@@ -3,7 +3,7 @@ import { businessLocations, normalizeLocation, reportLocation } from '../../util
 import React, { useState, useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 
-function IntegratedInputForm({ data, onDataChange, onSaveAll, onSaveToApiMain, onClear, isLoading, user }) {
+function IntegratedInputForm({ data, onDataChange, onSaveAll, onClear, isLoading, user }) {
   const [formData, setFormData] = useState(data || []);
   const [editingIndex, setEditingIndex] = useState(null);
   const [errors, setErrors] = useState({});
@@ -424,15 +424,6 @@ function IntegratedInputForm({ data, onDataChange, onSaveAll, onSaveToApiMain, o
               >
                 {isLoading ? '저장 중...' : '전체 저장'}
               </button>
-              {onSaveToApiMain && (
-                <button
-                  onClick={() => onSaveToApiMain(selectedDepartment, selectedBusinessLocation, inputDate)}
-                  disabled={isLoading}
-                  className="px-4 py-2 bg-purple-600 text-white rounded-md hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-purple-500 disabled:opacity-50"
-                >
-                  {isLoading ? '저장 중...' : 'API 저장'}
-                </button>
-              )}
               <button
                 onClick={handleClearAll}
                 className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500"

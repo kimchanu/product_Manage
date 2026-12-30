@@ -63,30 +63,30 @@ const ExcelStatementReport = ({ stats, categories, year, month, user, budgetAmou
 
             departments.forEach((dept, deptIndex) => {
                 const excelRow = 31 + deptIndex; // 31, 32, 33행
-                const deptBudget = departmentBudgets?.[dept] || 0;
+                const deptBudget = departmentBudgets?.[dept];
                 const deptMonthInput = stats.byCategory?.[dept]?.input || 0;
                 const deptYearTotalInput = departmentYearTotalInputAmount?.[dept] || 0;
                 const deptRemaining = deptBudget - deptYearTotalInput;
 
                 worksheet.getCell(`A${excelRow}`).value = dept;
-                worksheet.getCell(`D${excelRow}`).value = deptBudget;
+                worksheet.getCell(`D${excelRow}`).value = deptBudget ?? "미등록";
                 worksheet.getCell(`I${excelRow}`).value = deptMonthInput;
                 worksheet.getCell(`S${excelRow}`).value = deptYearTotalInput;
-                worksheet.getCell(`AC${excelRow}`).value = deptRemaining;
+                worksheet.getCell(`AC${excelRow}`).value = deptBudget == null ? "—" : deptRemaining;
 
                 // 합계 계산
-                totalBudget += deptBudget;
+                totalBudget += deptBudget ?? 0;
                 totalMonthInput += deptMonthInput;
                 totalYearInput += deptYearTotalInput;
-                totalRemaining += deptRemaining;
+                totalRemaining += deptBudget == null ? 0 : deptRemaining;
             });
 
             // 34행에 합계 입력
             worksheet.getCell("A34").value = "합계";
-            worksheet.getCell("D34").value = totalBudget;
+            worksheet.getCell("D34").value = budgetAmount == null ? "미등록" : totalBudget;
             worksheet.getCell("I34").value = totalMonthInput;
             worksheet.getCell("S34").value = totalYearInput;
-            worksheet.getCell("AC34").value = totalRemaining;
+            worksheet.getCell("AC34").value = budgetAmount == null ? "—" : totalRemaining;
 
             // 전파트 월간보고서 데이터 입력 (ITS, TCS, FTMS, 전산, 기타, 시설, 안전, 장비, 시설보수, 조경, 시설_기타, 기전, 전기, 기계, 소방, 기전_기타, 합 계 순서)
             const allPartCategories = ["ITS", "TCS", "FTMS", "전산", "기타", "시설", "안전", "장비", "시설보수", "조경", "시설_기타", "기전", "전기", "기계", "소방", "기전_기타", "합 계"];
@@ -116,7 +116,7 @@ const ExcelStatementReport = ({ stats, categories, year, month, user, budgetAmou
 
             // 예산 집행현황 값 입력 (A19, D19, M19, AE19)
             worksheet.getCell("A19").value = `${month.toString().padStart(2, "0")}월`;
-            worksheet.getCell("D19").value = budgetAmount;
+            worksheet.getCell("D19").value = budgetAmount ?? "미등록";
             worksheet.getCell("M19").value = currentMonthAmount;
             worksheet.getCell("V19").value = yearTotalInputAmount;
             worksheet.getCell("AE19").value = remainingAmount;
